@@ -1,5 +1,5 @@
 import type { Color, Role } from 'chessops/types';
-import { GLYPH } from '../scene/coords';
+import { GLYPH } from '../core/glyphs';
 import { h, modal } from './dom';
 
 export function pickPromotion(color: Color, roles: Role[]): Promise<Role | undefined> {

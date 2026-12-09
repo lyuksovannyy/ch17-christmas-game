@@ -8,6 +8,7 @@ import { BloodTrail } from './bloodTrail';
 import { blastVelocity, Debris } from './debris';
 import { BLOOD_COLORS, DecalLayer } from './decals';
 import { disposeFractureCache, fracture } from './fracture';
+import { fadeAlpha } from '../../view/fade';
 
 const BLOOD = new Color(0x8a0010);
 const DRIP_EVERY = 0.4;
@@ -39,7 +40,7 @@ class GoreWorld {
   private readonly debris: Debris;
   private readonly kit = new AnatomyKit();
   /** bloody pieces and their clean colour */
-  private readonly tinted = new Map<number, { view: PieceView; clean: Color }>();
+  private readonly tinted = new Map<number, { view: PieceView; clean: Color; bloody: Color; born: number }>();
   private readonly stopDrip: () => void;
 
   constructor(private readonly ctx: FxContext) {
@@ -50,10 +51,27 @@ class GoreWorld {
     let acc = 0;
     this.stopDrip = ctx.anim.every((dt) => {
       acc += dt;
+      this.cleanup();
       if (acc < DRIP_EVERY) return;
       acc = 0;
       this.drip();
     });
+  }
+
+  /** Gore cleanup: everything older than `goreFadeSec` fades away (0 = keep). */
+  private cleanup(): void {
+    const hold = this.ctx.settings().goreFadeSec;
+    if (hold <= 0) return;
+    const now = this.ctx.anim.time;
+    this.decals.fade(now, hold);
+    this.debris.fade(now, hold);
+    for (const t of [...this.tinted.values()]) {
+      const a = fadeAlpha(now - t.born, hold);
+      if (a >= 1) continue;
+      // faded: the piece is clean again and leaves no trail on its next move
+      if (a <= 0) this.clean(t.view);
+      else t.view.material.color.copy(t.clean).lerp(t.bloody, a);
+    }
   }
 
   private drip(): void {
@@ -74,9 +92,16 @@ class GoreWorld {
   /** Mark a killer bloody: tint it and keep it dripping until its next quiet move. */
   bloody(view: PieceView): void {
     this.trail.markKill(view.id);
-    if (this.tinted.has(view.id)) return;
-    this.tinted.set(view.id, { view, clean: view.material.color.clone() });
+    const t = this.tinted.get(view.id);
+    if (t) {
+      // another kill: fully bloody again, cleanup clock restarts
+      t.born = this.ctx.anim.time;
+      view.material.color.copy(t.bloody);
+      return;
+    }
+    const clean = view.material.color.clone();
     view.material.color.lerp(BLOOD, 0.45).multiplyScalar(0.85);
+    this.tinted.set(view.id, { view, clean, bloody: view.material.color.clone(), born: this.ctx.anim.time });
   }
 
   clean(view: PieceView): void {

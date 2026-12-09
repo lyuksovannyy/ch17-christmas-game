@@ -12,8 +12,4 @@ export function worldToSquare(x: number, z: number): Square | undefined {
   return rank * 8 + file;
 }
 
-/** Glyphs for HUD captured lists. */
-export const GLYPH = {
-  white: { king: '♔', queen: '♕', rook: '♖', bishop: '♗', knight: '♘', pawn: '♙' },
-  black: { king: '♚', queen: '♛', rook: '♜', bishop: '♝', knight: '♞', pawn: '♟' },
-} as const;
+export { GLYPH } from '../core/glyphs';

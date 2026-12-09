@@ -29,6 +29,14 @@ describe('hype', () => {
     const g = play(['b1c3', 'e7e6', 'c3b5', 'g8f6', 'b5c7']);
     expect(texts(g)).toContain('FORK!');
   });
+  it('matchmaking (no hints) hides check, mate and fork callouts', () => {
+    const mate = play(['f2f3', 'e7e5', 'g2g4', 'd8h4']);
+    expect(hypeEvents(mate.records, mate.position, mate.over, false)).toEqual([]);
+    const fork = play(['b1c3', 'e7e6', 'c3b5', 'g8f6', 'b5c7']);
+    expect(hypeEvents(fork.records, fork.position, fork.over, false).map((e) => e.text)).not.toContain('FORK!');
+    const cap = play(['e2e4', 'd7d5', 'e4d5']);
+    expect(hypeEvents(cap.records, cap.position, cap.over, false).map((e) => e.text)).toEqual(['CAPTURE!']);
+  });
   it('empty history', () => {
     expect(captureStreak([])).toBe(0);
   });

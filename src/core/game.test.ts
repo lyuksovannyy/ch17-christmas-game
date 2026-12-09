@@ -65,6 +65,25 @@ describe('GameController', () => {
     t += 1_000;
     expect(g.checkFlag()).toEqual({ winner: 'white', reason: 'timeout' });
   });
+  it('matchmaking: 1st illegal move gives opponent +2 min, 2nd loses', () => {
+    const t = 0;
+    const g = new GameController({ ...base, tournament: true, timeControl: { baseMs: 60_000, incMs: 0 } }, () => t);
+    g.tryEngineMove('e2e4');
+    expect(g.illegalAttempt('black')).toBeUndefined();
+    expect(g.illegal.black).toBe(1);
+    expect(g.clock!.remaining('white', t)).toBe(180_000);
+    expect(g.illegalAttempt('white')).toBeUndefined();
+    expect(g.illegalAttempt('black')).toEqual({ winner: 'white', reason: 'illegal' });
+    expect(g.over).toBe(true);
+    expect(g.tryEngineMove('e7e5')).toBeUndefined();
+    // further calls do not change a finished game
+    expect(g.illegalAttempt('white')).toEqual({ winner: 'white', reason: 'illegal' });
+  });
+  it('illegal attempts without a clock still count', () => {
+    const g = new GameController({ ...base, tournament: true });
+    g.illegalAttempt('white');
+    expect(g.illegalAttempt('white')?.winner).toBe('black');
+  });
   it('resign', () => {
     const g = new GameController(base);
     expect(g.resign('white')).toEqual({ winner: 'black', reason: 'resign' });

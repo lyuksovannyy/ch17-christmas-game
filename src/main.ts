@@ -1,13 +1,12 @@
 import './style.css';
-import { Vector2, Vector3 } from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { Board } from 'chessops/board';
 import type { Color, Square } from 'chessops/types';
 import { opposite } from 'chessops/util';
 import { makeSan } from 'chessops/san';
 import { summarize, winPercent, whiteCp, type PlyAnalysis, type Recap } from './analysis/analyse';
 import { runAnalysis } from './analysis/runner';
 import { Sfx } from './audio/sfx';
-import { GameController, type GameConfig, type MoveRecord } from './core/game';
+import { GameController, ILLEGAL_LIMIT, type GameConfig, type MoveRecord } from './core/game';
 import { planLuck } from './core/luck';
 import { gameToPgn } from './core/pgn';
 import {
@@ -27,20 +26,9 @@ import {
 } from './core/rules';
 import { engineAvailable, engineKindFor, getEngine, type Engine } from './engine/engine';
 import type { InfoLine } from './engine/uci';
-import { cartoonFx } from './fx/cartoon';
-import type { FxContext, FxSet } from './fx/FxSet';
-import { goreFx } from './fx/gore';
 import { hypeEvents } from './fx/hype';
-import { Particles } from './fx/particles';
-import { plainFx, returnHome } from './fx/plain';
 import { animator } from './scene/anim';
-import { BoardView, type Highlights } from './scene/board';
-import { squareToWorld, worldToSquare } from './scene/coords';
-import { ChristmasScene } from './scene/christmas';
-import { animateMove, animateRecord } from './scene/moveAnimator';
-import { PieceSet, type PieceView } from './scene/pieces';
-import { Stage } from './scene/stage';
-import { adhdOn, SettingsStore, type FxMode, type Settings } from './settings/store';
+import { adhdOn, SettingsStore, type Settings, type ViewMode } from './settings/store';
 import { h, uiRoot } from './ui/dom';
 import { Hud } from './ui/hud';
 import { HypeOverlay } from './ui/hypeOverlay';
@@ -49,8 +37,8 @@ import { showMenu } from './ui/menu';
 import { pickPromotion } from './ui/promotion';
 import { showRecap } from './ui/recap';
 import { openSettings } from './ui/settings';
-
-const FX: Record<FxMode, FxSet> = { none: plainFx, cartoon: cartoonFx, gore: goreFx };
+import type { Arrow, BoardRenderer, Highlights } from './view/types';
+import { View2D } from './view2d/View2D';
 
 /** Status line + ADHD popup text for an unlucky DnD roll. */
 function luckMessage(rec: MoveRecord): { status: string; hype: string } | undefined {
@@ -61,13 +49,8 @@ function luckMessage(rec: MoveRecord): { status: string; hype: string } | undefi
   return undefined;
 }
 
-/** Height a dragged piece floats at, and how far past the edge it may be dragged. */
-const DRAG_LIFT = 0.6;
-const clampBoard = (v: number) => Math.max(-3.9, Math.min(3.9, v));
-
 interface DragState {
   from: Square;
-  view: PieceView;
   /** pointer-down screen position, for the drag threshold */
   x: number;
   y: number;
@@ -87,20 +70,24 @@ interface Review {
 
 class App {
   private settings = new SettingsStore(localStorage);
-  private stage = new Stage(document.getElementById('stage')!);
   private sfx = new Sfx();
-  private particles = new Particles(this.stage.scene, animator);
-  private board!: BoardView;
-  private pieces!: PieceSet;
+  /** active renderer; the other one (if ever created) is hidden and idle */
+  private renderer!: BoardRenderer;
+  private views: Partial<Record<ViewMode, BoardRenderer>> = {};
+  /** what the board shows, so a renderer switch can rebuild it */
+  private shown: Board = createPosition('standard').board;
+  private hl: Highlights = {};
+  private arrows: Arrow[] = [];
   private hud!: Hud;
   private hype = new HypeOverlay();
-  private ctx!: FxContext;
 
   private phase: Phase = 'menu';
   private game: GameController | undefined;
   private gen = 0;
   private busy = false;
   private selected: Square | undefined;
+  /** matchmaking touch-move: the piece the player has touched and must move */
+  private touched: Square | undefined;
   private drag: DragState | undefined;
   /** DnD roll source (swappable for tests) */
   luckRng: () => number = Math.random;
@@ -110,67 +97,116 @@ class App {
   private lastSecond = -1;
 
   async init(): Promise<void> {
-    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/chess_set/chess_set.gltf`);
-    new ChristmasScene(this.stage.scene, animator);
-    this.board = new BoardView(gltf.scene);
-    this.pieces = new PieceSet(gltf.scene);
-    this.stage.scene.add(this.board.group, this.pieces.group);
-    this.ctx = {
-      stage: this.stage,
-      pieces: this.pieces,
-      board: this.board,
-      sfx: this.sfx,
-      anim: animator,
-      particles: this.particles,
-      settings: () => this.settings.get(),
-    };
     this.hud = new Hud({
       onResign: () => this.resign(),
-      onFlip: () => void this.stage.view(opposite(this.stage.viewSide)),
+      onFlip: () => void this.renderer.view(opposite(this.renderer.viewSide)),
+      onToggleView: () => this.settings.update({ view: this.settings.get().view === '3d' ? '2d' : '3d' }),
       onSettings: () => openSettings(this.settings),
       onNewGame: () => void this.newGame(),
       onPgn: () => this.copyPgn(),
     });
     this.hud.el.style.display = 'none';
+    await this.useView(this.settings.get().view);
     this.applySettings(this.settings.get());
     this.settings.subscribe((s, prev) => {
-      if (s.fx !== prev.fx) FX[prev.fx].reset(this.ctx);
+      if (s.fx !== prev.fx) for (const v of Object.values(this.views)) v.resetFx(prev.fx);
       this.applySettings(s);
+      if (s.view !== prev.view) void this.useView(s.view);
     });
-    this.bindPointer();
     this.bindKeys();
-    this.pieces.syncTo(createPosition('standard').board);
-    this.stage.start(() => this.frame());
+    this.loop();
     document.getElementById('loading')?.classList.add('done');
     await this.newGame();
   }
 
-  private get fx(): FxSet {
-    return FX[this.settings.get().fx];
+  /** Switch renderer. three.js is only downloaded the first time 3D is shown. */
+  private async useView(mode: ViewMode): Promise<void> {
+    let r = this.views[mode];
+    if (!r) {
+      if (mode === '3d') {
+        const loading = document.getElementById('loading');
+        const first = !this.renderer;
+        loading?.classList.remove('done');
+        try {
+          const { View3D } = await import('./view3d/View3D');
+          r = await View3D.create(document.getElementById('stage')!, this.sfx, () => this.settings.get());
+        } catch (e) {
+          console.error(e);
+          this.hud.setStatus(`3D view failed to load: ${(e as Error).message}`);
+          if (first) await this.useView('2d');
+          this.settings.update({ view: '2d' });
+          return;
+        } finally {
+          if (!first) loading?.classList.add('done');
+        }
+      } else r = new View2D(this.sfx, () => this.settings.get());
+      this.views[mode] = r;
+      this.bindPointer(r);
+    }
+    const prev = this.renderer;
+    if (prev === r) return;
+    if (prev && this.settings.get().view !== mode) return r.setActive(false); // switched again while loading
+    if (prev) {
+      prev.dragEnd();
+      prev.setActive(false);
+    }
+    this.drag = undefined;
+    this.renderer = r;
+    r.setActive(true);
+    r.applySettings(this.settings.get());
+    r.setDecor(!this.game?.config.tournament);
+    r.reset(this.shown);
+    r.setHighlights(this.hl);
+    r.setArrows(this.arrows);
+    await r.view(prev?.viewSide ?? r.viewSide, false);
+  }
+
+  private loop(): void {
+    let last = performance.now();
+    const tick = (t: number) => {
+      const dt = Math.min(0.05, Math.max(0, (t - last) / 1000));
+      last = t;
+      animator.update(dt);
+      this.renderer.frame(dt);
+      this.frame();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   private applySettings(s: Settings): void {
     animator.speed = adhdOn(s, 'fastPacing') ? 1.6 : 1;
-    this.stage.sway = adhdOn(s, 'rotation') ? 0.25 : 0;
     this.hype.configure({ popups: adhdOn(s, 'popups'), combo: adhdOn(s, 'combo'), glow: adhdOn(s, 'glow') });
     this.sfx.setVolumes(s.sfxVolume, s.musicVolume);
-    this.stage.setQuality(s.quality);
-    if (!s.showEvalBar && this.phase === 'play') this.hud.setEval(undefined);
+    this.renderer?.applySettings(s);
+    this.hud?.setViewLabel(s.view);
+    if (!this.evalBarOn() && this.phase === 'play') this.hud.setEval(undefined);
+  }
+
+  private setHighlights(h: Highlights): void {
+    this.hl = h;
+    this.renderer.setHighlights(h);
+  }
+
+  private setArrows(list: Arrow[]): void {
+    this.arrows = list;
+    this.renderer.setArrows(list);
+  }
+
+  private play(rec: MoveRecord, finalBoard: Board, fromDrag = false): Promise<void> {
+    this.shown = finalBoard.clone();
+    return this.renderer.playRecord(rec, finalBoard, fromDrag);
   }
 
   // ---------------------------------------------------------------- input
 
-  private ndc(e: PointerEvent): Vector2 {
-    const r = this.stage.renderer.domElement.getBoundingClientRect();
-    return new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  }
-
-  /** Click-to-move plus drag-and-drop. Pressing a movable piece disables camera orbit until release. */
-  private bindPointer(): void {
-    const el = this.stage.renderer.domElement;
+  /** Click-to-move plus drag-and-drop on one renderer's element. Pressing a movable piece grabs it (3D: no orbit). */
+  private bindPointer(r: BoardRenderer): void {
+    const el = r.el;
     let down: { x: number; y: number } | undefined;
+    const live = () => this.renderer === r;
     const endDrag = () => {
-      this.stage.controls.enabled = true;
+      r.dragEnd();
       const d = this.drag;
       this.drag = undefined;
       return d;
@@ -181,47 +217,49 @@ class App {
       (e) => {
         this.sfx.unlock();
         down = { x: e.clientX, y: e.clientY };
-        if (this.busy || e.button !== 0) return;
+        if (!live() || this.busy || e.button !== 0) return;
         const pos = this.interactivePosition();
-        const sq = this.board.pick(this.ndc(e), this.stage.camera);
-        const view = sq !== undefined ? this.pieces.at(sq) : undefined;
-        if (!pos || sq === undefined || !view || pos.board.get(sq)?.color !== pos.turn || !uiDests(pos).has(sq)) return;
-        this.drag = { from: sq, view, x: e.clientX, y: e.clientY, active: false };
-        this.stage.controls.enabled = false;
+        const sq = r.squareAt(e.clientX, e.clientY);
+        if (!pos || sq === undefined || !r.hasPiece(sq) || pos.board.get(sq)?.color !== pos.turn) return;
+        if (this.strict) {
+          if (this.touched !== undefined && sq !== this.touched) return this.touchMoveNote();
+        } else if (!uiDests(pos).has(sq)) return;
+        this.drag = { from: sq, x: e.clientX, y: e.clientY, active: false };
+        r.dragStart(sq);
         el.setPointerCapture(e.pointerId);
       },
       { capture: true },
     );
     el.addEventListener('pointermove', (e) => {
       const d = this.drag;
-      if (!d) return;
+      if (!d || !live()) return;
       if (!d.active) {
         if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return;
         d.active = true;
         this.selected = d.from;
+        this.touch(d.from);
         this.sfx.play('tick');
       }
-      const pt = this.board.pointAt(this.ndc(e), this.stage.camera);
-      if (!pt) return;
-      d.view.root.position.set(clampBoard(pt.x), DRAG_LIFT, clampBoard(pt.z));
-      const sq = worldToSquare(pt.x, pt.z);
+      const sq = r.dragMove(e.clientX, e.clientY);
       const pos = this.interactivePosition();
-      const legal = sq !== undefined && !!pos && (uiDests(pos).get(d.from) ?? []).includes(sq);
+      const legal = this.strict ? undefined : sq !== undefined && !!pos && (uiDests(pos).get(d.from) ?? []).includes(sq);
       this.refreshHighlights(sq !== undefined && sq !== d.from ? { square: sq, legal } : undefined);
     });
     el.addEventListener('pointerup', (e) => {
+      if (!live()) return;
       const d = endDrag();
       if (d?.active) {
         down = undefined;
-        void this.drop(d, this.board.pick(this.ndc(e), this.stage.camera));
+        void this.drop(d, r.squareAt(e.clientX, e.clientY));
         return;
       }
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
       down = undefined;
-      const sq = this.board.pick(this.ndc(e), this.stage.camera);
+      const sq = r.squareAt(e.clientX, e.clientY);
       if (sq !== undefined) void this.onSquare(sq);
     });
     el.addEventListener('pointercancel', () => {
+      if (!live()) return;
       const d = endDrag();
       if (d?.active) void this.rejectDrop(d);
     });
@@ -230,36 +268,63 @@ class App {
   /** A dragged piece was released over `sq`. */
   private async drop(d: DragState, sq: Square | undefined): Promise<void> {
     const pos = this.interactivePosition();
-    const dropAt = d.view.root.position.clone();
     const legal = !!pos && sq !== undefined && (uiDests(pos).get(d.from) ?? []).includes(sq);
     if (pos && legal) {
       this.selected = undefined;
-      if (await this.commit(pos, d.from, sq, dropAt)) return;
+      if (await this.commit(pos, d.from, sq, true)) return;
       return this.rejectDrop(d);
     }
-    if (sq === d.from) {
-      // dropped back home: keep it selected so click-to-move still works
+    if (sq === d.from || (this.strict && sq === undefined)) {
+      // dropped back home (or off the board in matchmaking): keep it selected so click-to-move still works
       this.busy = true;
-      await returnHome(d.view, squareToWorld(d.from), this.ctx, 120);
-      this.pieces.place(d.view, d.from);
+      await this.renderer.dragHome(d.from);
       this.busy = false;
       return this.refreshHighlights();
     }
+    if (this.strict && pos && sq !== undefined) return this.illegalMove(d);
     this.selected = undefined;
     return this.rejectDrop(d);
+  }
+
+  /** Matchmaking applies to the live game only; review/analysis afterwards has every hint. */
+  private get strict(): boolean {
+    return this.phase === 'play' && !!this.game?.config.tournament;
+  }
+
+  /** Touch-move: touching a piece that can move commits the player to moving it. */
+  private touch(sq: Square): void {
+    const pos = this.game?.position;
+    if (this.strict && pos && uiDests(pos).has(sq)) this.touched = sq;
+  }
+
+  private touchMoveNote(): void {
+    const p = this.touched !== undefined ? this.game?.position.board.get(this.touched) : undefined;
+    this.sfx.play('bonk');
+    if (p) this.hud.setStatus(`✋ Touch-move: you touched your ${p.role}, you must move it`);
+  }
+
+  /** Matchmaking: an illegal move is taken back; the 2nd one loses. */
+  private async illegalMove(d?: DragState): Promise<void> {
+    const g = this.game;
+    if (!g) return;
+    const color = g.turn;
+    this.sfx.play('bonk');
+    this.selected = this.touched;
+    if (d) await this.rejectDrop(d);
+    else this.refreshHighlights();
+    const res = g.illegalAttempt(color);
+    if (res) return this.endGame(res);
+    const who = g.config.mode === 'engine' ? 'You' : color === 'white' ? 'White' : 'Black';
+    const left = ILLEGAL_LIMIT - g.illegal[color];
+    this.hud.setStatus(`⛔ Illegal move — ${who} warned${g.clock ? ', opponent +2:00' : ''}. ${left === 1 ? 'Next illegal move loses!' : ''}`);
+    this.updateClocks();
   }
 
   /** Illegal drop: the effect set animates the way home (cartoon: plops down, then scurries back). */
   private async rejectDrop(d: DragState): Promise<void> {
     this.busy = true;
     this.refreshHighlights();
-    const p = d.view.root.position;
-    const at = new Vector3(clampBoard(p.x), 0, clampBoard(p.z));
-    const home = squareToWorld(d.from);
-    const fx = this.fx;
-    if (fx.reject) await fx.reject(d.view, at, home, this.ctx);
-    else await returnHome(d.view, home, this.ctx);
-    if (this.pieces.at(d.from) === d.view) this.pieces.place(d.view, d.from);
+    await this.renderer.dragReject(d.from);
     this.busy = false;
     this.refreshHighlights();
   }
@@ -290,6 +355,7 @@ class App {
     const pos = this.interactivePosition();
     if (!pos) return;
     const dests = uiDests(pos);
+    if (this.strict) return this.onSquareStrict(pos, sq);
     if (this.selected !== undefined && dests.get(this.selected)?.includes(sq)) {
       const from = this.selected;
       this.selected = undefined;
@@ -302,28 +368,48 @@ class App {
     this.refreshHighlights();
   }
 
+  /** Click-to-move under matchmaking rules: no hints, touch-move, illegal attempts count. */
+  private async onSquareStrict(pos: Position, sq: Square): Promise<void> {
+    const own = pos.board.get(sq)?.color === pos.turn;
+    if (own) {
+      if (this.touched !== undefined && sq !== this.touched) return this.touchMoveNote();
+      this.selected = this.selected === sq && this.touched === undefined ? undefined : sq;
+      if (this.selected !== undefined) {
+        this.touch(sq);
+        this.sfx.play('tick');
+      }
+      return this.refreshHighlights();
+    }
+    const from = this.selected;
+    if (from === undefined) return;
+    if (!uiDests(pos).get(from)?.includes(sq)) return this.illegalMove();
+    this.selected = undefined;
+    if (!(await this.commit(pos, from, sq))) this.refreshHighlights();
+  }
+
   /** Play a legal UI move (asks for the promotion piece). False if cancelled / rejected. */
-  private async commit(pos: Position, from: Square, to: Square, dropAt?: Vector3): Promise<boolean> {
+  private async commit(pos: Position, from: Square, to: Square, fromDrag = false): Promise<boolean> {
     let promo;
     if (needsPromotion(pos, from, to)) {
       promo = await pickPromotion(pos.turn, promotionRoles(pos));
       if (!promo) return false;
     }
-    if (this.phase === 'play') return this.humanMove(from, to, promo, dropAt);
-    return this.exploreMove(pos, from, to, promo, dropAt);
+    if (this.phase === 'play') return this.humanMove(from, to, promo, fromDrag);
+    return this.exploreMove(pos, from, to, promo, fromDrag);
   }
 
   private refreshHighlights(hover?: Highlights['hover']): void {
     const pos = this.phase === 'review' ? (this.review?.variation ?? this.reviewPosition()) : this.game?.position;
-    if (!pos) return this.board.setHighlights({});
+    if (!pos) return this.setHighlights({});
     const last = this.phase === 'review' ? this.reviewLast() : this.game?.records.at(-1);
-    const dests = this.selected !== undefined ? (uiDests(pos).get(this.selected) ?? []) : [];
-    this.board.setHighlights({
+    const hints = !this.strict;
+    const dests = hints && this.selected !== undefined ? (uiDests(pos).get(this.selected) ?? []) : [];
+    this.setHighlights({
       selected: this.selected,
       dests,
       captureDests: dests.filter((d) => pos.board.get(d)?.color === opposite(pos.turn)),
       lastMove: last ? [last.from, last.to] : undefined,
-      check: pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined,
+      check: hints && pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined,
       hover,
     });
   }
@@ -347,7 +433,9 @@ class App {
     this.game = new GameController(cfg);
     this.analysis = undefined;
     this.selected = undefined;
+    this.touched = undefined;
     this.busy = false;
+    for (const v of Object.values(this.views)) v.setDecor(!cfg.tournament);
     this.resetBoard(this.game.position);
     this.phase = 'play';
     this.hype.reset();
@@ -360,9 +448,9 @@ class App {
     this.hud.setMoves([]);
     this.hud.setEval(undefined);
     const variant = VARIANTS.find((v) => v.id === cfg.variant)!.label;
-    this.hud.setStatus(`${cfg.luck ? '🎲 DnD · ' : ''}${variant}${cfg.variant === 'chess960' ? ` #${cfg.chess960Index}` : ''} — ${this.turnText()}`);
+    this.hud.setStatus(`${cfg.tournament ? '🏆 Matchmaking · ' : ''}${cfg.luck ? '🎲 DnD · ' : ''}${variant}${cfg.variant === 'chess960' ? ` #${cfg.chess960Index}` : ''} — ${this.turnText()}`);
     this.updateClocks();
-    void this.stage.view(cfg.mode === 'engine' ? cfg.humanColor : 'white');
+    void this.renderer.view(cfg.mode === 'engine' ? cfg.humanColor : 'white');
     this.sfx.play('jingle');
     this.refreshHighlights();
     if (this.needsEngine()) {
@@ -374,7 +462,12 @@ class App {
 
   private needsEngine(): boolean {
     const g = this.game;
-    return !!g && engineAvailable(g.config.variant) && (g.config.mode === 'engine' || this.settings.get().showEvalBar);
+    return !!g && engineAvailable(g.config.variant) && (g.config.mode === 'engine' || this.evalBarOn());
+  }
+
+  /** Eval bar during play; never in matchmaking. */
+  private evalBarOn(): boolean {
+    return this.settings.get().showEvalBar && !this.game?.config.tournament;
   }
 
   private async engine(): Promise<Engine | undefined> {
@@ -388,11 +481,9 @@ class App {
   }
 
   private resetBoard(pos: Position): void {
-    for (const f of Object.values(FX)) f.reset(this.ctx);
-    this.particles.clear();
-    this.pieces.clear();
-    this.pieces.syncTo(pos.board);
-    this.board.setArrows([]);
+    this.shown = pos.board.clone();
+    this.arrows = [];
+    this.renderer.reset(this.shown);
   }
 
   private turnText(): string {
@@ -401,13 +492,13 @@ class App {
     return `${g.turn === 'white' ? 'White' : 'Black'} to move`;
   }
 
-  private async humanMove(from: Square, to: Square, promo?: Parameters<GameController['tryMove']>[2], dropAt?: Vector3): Promise<boolean> {
+  private async humanMove(from: Square, to: Square, promo?: Parameters<GameController['tryMove']>[2], fromDrag = false): Promise<boolean> {
     const g = this.game;
     const move = g?.resolve(from, to, promo);
     if (!g || !move) return false;
     const gen = this.gen;
     const rec = await this.decide(move, g.config.mode === 'engine' ? 'You' : g.turn === 'white' ? 'White' : 'Black');
-    if (rec && gen === this.gen) await this.playRecord(rec, dropAt);
+    if (rec && gen === this.gen) await this.playRecord(rec, fromDrag);
     return true;
   }
 
@@ -430,12 +521,12 @@ class App {
     return g.applyPlan(plan);
   }
 
-  private async playRecord(rec: MoveRecord, dropAt?: Vector3): Promise<void> {
+  private async playRecord(rec: MoveRecord, fromDrag = false): Promise<void> {
     const game = this.game!;
     const gen = this.gen;
     this.busy = true;
-    this.board.setHighlights({ lastMove: [rec.from, rec.to] });
-    await animateRecord(rec, this.fx, this.ctx, game.position.board, dropAt);
+    this.setHighlights({ lastMove: [rec.from, rec.to] });
+    await this.play(rec, game.position.board, fromDrag);
     if (gen !== this.gen) return;
     this.busy = false;
     this.afterMove(rec);
@@ -446,31 +537,31 @@ class App {
     this.refreshHighlights();
     this.hud.setMoves(g.records);
     this.hud.setCaptured(g.records);
-    if (rec.check) this.sfx.play('check');
+    this.touched = undefined;
+    if (rec.check && !g.config.tournament) this.sfx.play('check');
     const s = this.settings.get();
     const luckNote = luckMessage(rec);
     if (s.adhd) {
-      const ev = rec.kind === 'move' ? hypeEvents(g.records, g.position, g.over) : [];
+      const ev = rec.kind === 'move' ? hypeEvents(g.records, g.position, g.over, !g.config.tournament) : [];
       if (luckNote) ev.unshift({ text: luckNote.hype, level: rec.kind === 'heart' ? 3 : 2 });
       this.hype.tick(ev.length > 0);
       if (ev.length) {
         const lvl = Math.max(...ev.map((e) => e.level));
         this.hype.show(ev);
-        if (adhdOn(s, 'shake')) this.stage.shake(0.12 * lvl);
-        if (adhdOn(s, 'zoom')) this.stage.bump(2 + lvl * 1.5);
         if (adhdOn(s, 'sounds')) this.sfx.play('hype', lvl / 2);
-        if (adhdOn(s, 'confetti')) {
-          const at = (this.pieces.at(rec.to)?.root.position ?? new Vector3()).clone().setY(1.2);
-          this.particles.burst({ at, count: 30 * lvl, color: [0xff3040, 0xffd54a, 0x30ff60, 0x40a0ff, 0xffffff], glow: true, speed: 5, up: 4, gravity: 6 });
-        }
+        this.renderer.effects({
+          shake: adhdOn(s, 'shake') ? 0.12 * lvl : undefined,
+          bump: adhdOn(s, 'zoom') ? 2 + lvl * 1.5 : undefined,
+          confetti: adhdOn(s, 'confetti') ? { at: rec.to, level: lvl } : undefined,
+        });
       } else if (adhdOn(s, 'zoom')) {
-        this.stage.bump(1.2);
+        this.renderer.effects({ bump: 1.2 });
       }
     }
     if (g.over) return void this.endGame(g.result!);
     this.hud.setStatus(luckNote ? `${luckNote.status} · ${this.turnText()}` : this.turnText());
-    if (this.settings.get().showEvalBar) void this.updateEvalBar();
-    if (g.config.mode === 'local' && this.settings.get().autoFlip) void this.stage.view(g.turn);
+    if (this.evalBarOn()) void this.updateEvalBar();
+    if (g.config.mode === 'local' && this.settings.get().autoFlip) void this.renderer.view(g.turn);
     void this.maybeEngineTurn();
   }
 
@@ -529,8 +620,9 @@ class App {
       fifty: 'fifty-move rule',
       timeout: 'on time',
       resign: 'by resignation',
+      illegal: 'by illegal moves',
     };
-    if (!r.winner) return { title: '🤝 Draw', subtitle: `Draw — ${reasons[r.reason]}`, good: true };
+    if (!r.winner) return { title: '🤝 Draw', subtitle: r.reason === 'timeout' ? 'Draw — flag fell, but the opponent has no mating material' : `Draw — ${reasons[r.reason]}`, good: true };
     const who = r.winner === 'white' ? 'White' : 'Black';
     if (g.config.mode === 'engine') {
       const won = r.winner === g.config.humanColor;
@@ -543,23 +635,17 @@ class App {
     if (this.phase !== 'play') return;
     this.phase = 'over';
     this.selected = undefined;
+    this.touched = undefined;
     this.refreshHighlights();
     this.updateClocks();
     const t = this.resultText(r);
     this.sfx.play(t.good ? 'fanfare' : 'lose');
-    if (t.good) {
-      for (let i = 0; i < 5; i++)
-        window.setTimeout(() => this.particles.burst({ at: this.boardRandom(), count: 60, color: [0xff3040, 0xffd54a, 0x30ff60, 0xffffff], glow: true, speed: 6, up: 6, gravity: 5 }), i * 250);
-    }
+    if (t.good) this.renderer.celebrate();
     this.hud.setStatus(t.subtitle);
     const game = this.game;
     window.setTimeout(() => {
       if (this.game === game && this.phase === 'over') this.openRecap();
     }, 1200);
-  }
-
-  private boardRandom(): Vector3 {
-    return new Vector3((Math.random() - 0.5) * 6, 2, (Math.random() - 0.5) * 6);
   }
 
   private openRecap(): void {
@@ -645,7 +731,7 @@ class App {
     this.review.bar.remove();
     this.review.lines.remove();
     this.review = undefined;
-    this.board.setArrows([]);
+    this.setArrows([]);
     void this.engine().then((e) => e?.stop());
   }
 
@@ -660,8 +746,8 @@ class App {
       // step forward: animate with the active effect set
       r.ply = target;
       this.busy = true;
-      this.board.setArrows([]);
-      await animateRecord(g.records[target], this.fx, this.ctx, createPosition(g.config.variant, { fen: g.records[target].fenAfter }).board);
+      this.setArrows([]);
+      await this.play(g.records[target], createPosition(g.config.variant, { fen: g.records[target].fenAfter }).board);
       this.busy = false;
       if (this.review !== r) return;
     } else {
@@ -698,7 +784,7 @@ class App {
     e.stop();
     if (positionResult(pos)) {
       r.lines.textContent = 'Game over in this position.';
-      this.board.setArrows([]);
+      this.setArrows([]);
       return;
     }
     const fen = fenOf(pos);
@@ -717,7 +803,7 @@ class App {
         const d = playAndDescribe(pos.clone(), m);
         return { from: d.from, to: d.to, color: [0x30d158, 0x4aa8ff, 0xb084ff][i], opacity: 0.8 - i * 0.2 };
       });
-      this.board.setArrows(arrows.filter((a): a is NonNullable<typeof a> => !!a));
+      this.setArrows(arrows.filter((a): a is NonNullable<typeof a> => !!a));
       if (!r.variation && lines[0]) this.hud.setEval(winPercent(whiteCp(lines[0].score, pos.turn)));
     };
     const acc: InfoLine[] = [];
@@ -737,18 +823,19 @@ class App {
     render(acc);
   }
 
-  private async exploreMove(pos: Position, from: Square, to: Square, promo?: Parameters<typeof resolveMove>[3], dropAt?: Vector3): Promise<boolean> {
+  private async exploreMove(pos: Position, from: Square, to: Square, promo?: Parameters<typeof resolveMove>[3], fromDrag = false): Promise<boolean> {
     const r = this.review;
     const move = resolveMove(pos, from, to, promo);
     if (!r || !move) return false;
     const desc = playAndDescribe(pos, move);
     r.variation = pos;
     this.busy = true;
-    this.board.setArrows([]);
-    await animateMove(desc, this.fx, this.ctx, pos.board, dropAt);
+    this.setArrows([]);
+    this.shown = pos.board.clone();
+    await this.renderer.playMove(desc, pos.board, fromDrag);
     this.busy = false;
     if (this.review !== r) return true;
-    this.board.setHighlights({ lastMove: [desc.from, desc.to], check: pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined });
+    this.setHighlights({ lastMove: [desc.from, desc.to], check: pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined });
     this.hud.setStatus(`Variation: ${desc.san} — ⏮/◀/▶ return to the game line`);
     void this.liveLines(pos);
     return true;
@@ -773,9 +860,9 @@ class App {
       await new Promise((res) => setTimeout(res, 380 / animator.speed));
       if (gen !== this.gen) return;
       const rec = g.records[i];
-      this.board.setHighlights({ lastMove: [rec.from, rec.to] });
+      this.setHighlights({ lastMove: [rec.from, rec.to] });
       this.hud.setMoves(g.records, { current: i });
-      await animateRecord(rec, this.fx, this.ctx, createPosition(g.config.variant, { fen: rec.fenAfter }).board);
+      await this.play(rec, createPosition(g.config.variant, { fen: rec.fenAfter }).board);
       if (rec.check) this.sfx.play('check');
       if (gen !== this.gen) return;
     }

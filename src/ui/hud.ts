@@ -2,12 +2,13 @@ import type { Color } from 'chessops/types';
 import { CLASS_META, type Classification } from '../analysis/analyse';
 import { formatClock } from '../core/clock';
 import type { MoveRecord } from '../core/game';
-import { GLYPH } from '../scene/coords';
+import { GLYPH } from '../core/glyphs';
 import { h, uiRoot } from './dom';
 
 export interface HudActions {
   onResign(): void;
   onFlip(): void;
+  onToggleView(): void;
   onSettings(): void;
   onNewGame(): void;
   onPgn(): void;
@@ -23,6 +24,7 @@ export class Hud {
   private evalBar: HTMLElement;
   private evalFill: HTMLElement;
   readonly toolbar: HTMLElement;
+  private viewBtn: HTMLButtonElement;
 
   constructor(actions: HudActions) {
     const card = () => {
@@ -37,9 +39,11 @@ export class Hud {
     this.side = h('div', { class: 'side' }, this.statusEl, this.movesEl);
     this.evalFill = h('div', { class: 'fill' });
     this.evalBar = h('div', { class: 'evalbar', style: 'display:none' }, this.evalFill);
+    this.viewBtn = h('button', { class: 'ghost', title: 'Switch 2D / 3D board', onclick: actions.onToggleView }, '2D');
     this.toolbar = h(
       'div',
       { class: 'toolbar' },
+      this.viewBtn,
       h('button', { class: 'ghost', title: 'Flip board', onclick: actions.onFlip }, '🔄'),
       h('button', { class: 'ghost', title: 'Settings', onclick: actions.onSettings }, '⚙'),
       h('button', { class: 'ghost', title: 'Copy PGN', onclick: actions.onPgn }, '📋 PGN'),
@@ -105,6 +109,11 @@ export class Hud {
   setEval(winWhite: number | undefined): void {
     this.evalBar.style.display = winWhite === undefined ? 'none' : '';
     if (winWhite !== undefined) this.evalFill.style.height = `${winWhite}%`;
+  }
+
+  /** Button shows the view you would switch to. */
+  setViewLabel(current: '3d' | '2d'): void {
+    this.viewBtn.textContent = current === '3d' ? '🗺 2D' : '🧊 3D';
   }
 
   setToolbarVisible(v: boolean): void {

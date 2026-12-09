@@ -1,6 +1,7 @@
 import { Group, Mesh, Vector3, type BufferGeometry, type Material, type Object3D, type Scene } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Animator } from '../../scene/anim';
+import { fadeAlpha } from '../../view/fade';
 
 /** Rigid-ish debris (chunks, innards, hats) with gravity, floor bounce, friction and sleep. */
 
@@ -43,6 +44,8 @@ const randomSpin = (k: number) => new Vector3(Math.random() - 0.5, Math.random()
 /** Everything left by one death. Owns `geos` / `mats` it is given. */
 export class Corpse {
   readonly root = new Group();
+  /** animator time it was spawned, for gore cleanup */
+  born = 0;
   readonly geos = new Set<BufferGeometry>();
   readonly mats = new Set<Material>();
   bodies: Body[] = [];
@@ -183,6 +186,7 @@ export class Debris {
 
   spawn(): Corpse {
     const c = new Corpse();
+    c.born = this.anim.time;
     // a kill still in flight when the set was reset: let it animate detached, never add to the scene
     if (this.disposed) return c;
     this.scene.add(c.root);
@@ -207,6 +211,23 @@ export class Debris {
     if (this.active.size) return true;
     this.unsubscribe = undefined;
     return false;
+  }
+
+  /** Gore cleanup: corpses older than `hold` seconds sink into the board and fade, then are freed. */
+  fade(now: number, hold: number): void {
+    for (const c of [...this.corpses]) {
+      const a = fadeAlpha(now - c.born, hold);
+      if (a >= 1) continue;
+      c.root.position.y = -(1 - a) * 0.45;
+      for (const m of c.mats) {
+        m.transparent = true;
+        m.opacity = a;
+      }
+      if (a > 0) continue;
+      this.corpses.splice(this.corpses.indexOf(c), 1);
+      this.active.delete(c);
+      c.dispose();
+    }
   }
 
   dispose(): void {

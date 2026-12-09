@@ -2,6 +2,7 @@
 
 export type FxMode = 'none' | 'cartoon' | 'gore';
 export type Quality = 'low' | 'high';
+export type ViewMode = '3d' | '2d';
 
 /** Individually toggleable parts of ADHD mode (all apply only while `adhd` is on). */
 export const ADHD_OPTIONS = [
@@ -23,6 +24,8 @@ export interface Settings {
   fx: FxMode;
   /** only meaningful with fx === 'gore' */
   realisticAnatomy: boolean;
+  /** gore leftovers stay this many seconds, then fade out; 0 = keep forever */
+  goreFadeSec: number;
   adhd: boolean;
   adhdFx: AdhdFx;
   sfxVolume: number;
@@ -30,11 +33,14 @@ export interface Settings {
   showEvalBar: boolean;
   autoFlip: boolean;
   quality: Quality;
+  /** 3D scene or top-down 2D board (same effects, flat tokens) */
+  view: ViewMode;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   fx: 'cartoon',
   realisticAnatomy: false,
+  goreFadeSec: 1,
   adhd: false,
   adhdFx: Object.freeze(Object.fromEntries(ADHD_OPTIONS.map((o) => [o.key, true])) as AdhdFx),
   sfxVolume: 0.7,
@@ -42,8 +48,10 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   showEvalBar: false,
   autoFlip: true,
   quality: 'high',
+  view: '3d',
 });
 
+export const GORE_FADE_MAX = 30;
 const clamp01 = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
 const oneOf = <T extends string>(v: unknown, opts: readonly T[], d: T): T => (opts.includes(v as T) ? (v as T) : d);
@@ -64,6 +72,7 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     fx,
     realisticAnatomy: fx === 'gore' && bool(r.realisticAnatomy, d.realisticAnatomy),
+    goreFadeSec: typeof r.goreFadeSec === 'number' && Number.isFinite(r.goreFadeSec) ? Math.min(GORE_FADE_MAX, Math.max(0, Math.round(r.goreFadeSec * 2) / 2)) : d.goreFadeSec,
     adhd: bool(r.adhd, d.adhd),
     adhdFx: normalizeAdhdFx(r.adhdFx),
     sfxVolume: clamp01(r.sfxVolume, d.sfxVolume),
@@ -71,6 +80,7 @@ export function normalizeSettings(raw: unknown): Settings {
     showEvalBar: bool(r.showEvalBar, d.showEvalBar),
     autoFlip: bool(r.autoFlip, d.autoFlip),
     quality: oneOf(r.quality, ['low', 'high'] as const, d.quality),
+    view: oneOf(r.view, ['3d', '2d'] as const, d.view),
   };
 }
 

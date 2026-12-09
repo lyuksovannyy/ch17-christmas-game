@@ -54,6 +54,11 @@ export class Clock {
     return Math.max(0, this.running === color ? base - (now - this.since) : base);
   }
 
+  /** Add time to a side's clock (tournament penalty compensation). */
+  addTime(color: Color, ms: number): void {
+    this.left[color] += ms;
+  }
+
   flagged(now: number): Color | undefined {
     const c = this.running;
     return c && this.remaining(c, now) <= 0 ? c : undefined;

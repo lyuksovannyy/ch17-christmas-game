@@ -1,6 +1,5 @@
 import {
   ACESFilmicToneMapping,
-  Clock,
   Color,
   FogExp2,
   PCFSoftShadowMap,
@@ -31,7 +30,6 @@ export class Stage {
   readonly controls: OrbitControls;
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
-  private clock = new Clock();
   private shakeAmp = 0;
   private shakeOffset = new Vector3();
   private side: Side = 'white';
@@ -146,11 +144,9 @@ export class Stage {
       });
   }
 
-  start(onFrame: (dt: number) => void): void {
-    this.renderer.setAnimationLoop(() => {
-      const dt = Math.min(0.05, this.clock.getDelta());
-      animator.update(dt);
-      onFrame(dt);
+  /** Render one frame. The app's loop owns timing and `animator.update`. */
+  frame(dt: number): void {
+    {
       this.camera.position.sub(this.shakeOffset);
       this.controls.update();
       if (this.sway) {
@@ -168,6 +164,6 @@ export class Stage {
       this.camera.position.add(this.shakeOffset);
       if (this.quality === 'high') this.composer.render(dt);
       else this.renderer.render(this.scene, this.camera);
-    });
+    }
   }
 }

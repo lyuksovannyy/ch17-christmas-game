@@ -17,22 +17,14 @@ import {
   type Camera,
 } from 'three';
 import type { Square } from 'chessops/types';
+import type { Arrow, Highlights } from '../view/types';
 import { animator } from './anim';
 import { squareToWorld, worldToSquare } from './coords';
 import { MODEL_BOARD_TOP, MODEL_SQUARE } from './pieces';
 
 const Y = 0.012;
 
-export interface Highlights {
-  selected?: Square;
-  dests?: Square[];
-  /** dests that capture something (ring instead of dot) */
-  captureDests?: Square[];
-  lastMove?: [Square, Square];
-  check?: Square;
-  /** square under a dragged piece; green when it is a legal drop, red otherwise */
-  hover?: { square: Square; legal: boolean };
-}
+export type { Highlights };
 
 /**
  * Move markers are two stacked layers: a dark outline for contrast on light squares
@@ -66,12 +58,7 @@ const flat = <T extends RingGeometry | CircleGeometry>(g: T): T => {
   return g;
 };
 
-export interface Arrow {
-  from: Square;
-  to: Square;
-  color: number;
-  opacity?: number;
-}
+export type { Arrow };
 
 export class BoardView {
   readonly group = new Group();
@@ -129,7 +116,10 @@ export class BoardView {
     }
     tint(h.selected, 0x22c55e, 0.55);
     tint(h.check, 0xff2030, 0.6);
-    if (h.hover) tint(h.hover.square, h.hover.legal ? 0x2bff6a : 0xff3030, h.hover.legal ? 0.5 : 0.35);
+    if (h.hover) {
+      const l = h.hover.legal;
+      tint(h.hover.square, l === undefined ? 0xffffff : l ? 0x2bff6a : 0xff3030, l === undefined ? 0.3 : l ? 0.5 : 0.35);
+    }
     const caps = new Set(h.captureDests ?? []);
     const dots: Object3D[] = [];
     const rings: Object3D[] = [];

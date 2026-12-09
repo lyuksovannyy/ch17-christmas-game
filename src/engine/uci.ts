@@ -80,12 +80,24 @@ export interface StrengthParams {
   /** depth cap (only used below the engine's native Elo floor) */
   depth?: number;
   movetimeMs: number;
+  /** below the native floor: search many lines and pick a human-like weak move */
+  weak?: WeakPlay;
+}
+
+export interface WeakPlay {
+  /** lines to search (MultiPV) */
+  multipv: number;
+  /** chance of playing a uniformly random searched move (a blunder) */
+  blunder: number;
+  /** softmax temperature in centipawns: higher = more inaccurate */
+  temperature: number;
 }
 
 /**
  * Map a target Elo to engine settings.
  * Inside the engine's range: native UCI_LimitStrength + UCI_Elo.
- * Below it: lowest skill levels + shallow depth (approximation).
+ * Below it: full-strength shallow MultiPV search, then `pickWeakMove` adds human-sized mistakes
+ * (Skill Level alone never plays below ~1300).
  * At/above its max: unrestricted full strength.
  */
 export function eloParams(elo: number, range: EngineStrength): StrengthParams {
@@ -96,10 +108,31 @@ export function eloParams(elo: number, range: EngineStrength): StrengthParams {
   const t = range.min > ELO_MIN ? (e - ELO_MIN) / (range.min - ELO_MIN) : 1;
   return {
     limitStrength: false,
-    skill: Math.round(range.skillMin + t * (3 - range.skillMin)),
-    depth: 1 + Math.floor(t * 4),
-    movetimeMs: 250,
+    skill: 20,
+    depth: 1 + Math.round(t * 5),
+    movetimeMs: 300,
+    weak: { multipv: 40, blunder: 0.35 * (1 - t) ** 1.3, temperature: 30 + 270 * (1 - t) },
   };
+}
+
+/** Centipawns for ranking; mates dominate. */
+export function lineCp(score: { cp?: number; mate?: number }): number {
+  if (score.mate !== undefined) return score.mate > 0 ? 100_000 - score.mate : -100_000 - score.mate;
+  return score.cp ?? 0;
+}
+
+/**
+ * Choose among engine lines like a weak human: sometimes a random move (blunder),
+ * otherwise a softmax over centipawn loss vs the best line.
+ */
+export function pickWeakMove(lines: { move: string; cp: number }[], w: WeakPlay, rng: () => number = Math.random): string | undefined {
+  if (!lines.length) return undefined;
+  if (rng() < w.blunder) return lines[Math.floor(rng() * lines.length)].move;
+  const best = Math.max(...lines.map((l) => l.cp));
+  const weights = lines.map((l) => Math.exp(-Math.min(5000, best - l.cp) / w.temperature));
+  let r = rng() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < lines.length; i++) if ((r -= weights[i]) <= 0) return lines[i].move;
+  return lines[0].move;
 }
 
 const ELO_TIERS: [number, string][] = [

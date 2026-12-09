@@ -155,3 +155,9 @@ body.adhd-glow .player.active { animation: glow 0.9s infinite alternate; }
 @keyframes reelStop { 50% { transform: translateY(4px); } }
 .slots.jackpot .reel { animation: jackpot .5s ease-in-out 3; }
 @keyframes jackpot { 50% { box-shadow: 0 0 18px 4px var(--gold), inset 0 0 0 3px var(--gold); } }
+#stage2d { position: fixed; inset: 0; }
+#stage2d canvas { display: block; touch-action: none; }
+.piece-tip { position: fixed; z-index: 30; pointer-events: none; padding: 3px 9px; border-radius: 8px; background: rgba(10, 16, 30, 0.88); border: 1px solid var(--line); color: #fff; font: 600 0.85rem system-ui, sans-serif; opacity: 0; transition: opacity 0.12s; white-space: nowrap; }
+.piece-tip.on { opacity: 1; }
+.rules { padding-left: 1.3rem; line-height: 1.45; max-width: 34rem; }
+.rules li { margin: 0.25rem 0; }

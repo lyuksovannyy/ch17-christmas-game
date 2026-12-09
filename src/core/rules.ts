@@ -245,7 +245,9 @@ export type EndReason =
   | 'threefold'
   | 'fifty'
   | 'timeout'
-  | 'resign';
+  | 'resign'
+  /** second illegal move in matchmaking */
+  | 'illegal';
 
 export interface GameResult {
   winner: Color | undefined;

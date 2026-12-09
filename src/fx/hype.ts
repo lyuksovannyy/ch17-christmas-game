@@ -26,7 +26,8 @@ export function captureStreak(history: MoveRecord[]): number {
   return n;
 }
 
-export function hypeEvents(history: MoveRecord[], after: Position, gameOver: boolean): HypeEvent[] {
+/** `hints: false` (matchmaking) drops callouts that reveal the position: check, mate, forks. */
+export function hypeEvents(history: MoveRecord[], after: Position, gameOver: boolean, hints = true): HypeEvent[] {
   const rec = history[history.length - 1];
   if (!rec) return [];
   const out: HypeEvent[] = [];
@@ -37,6 +38,7 @@ export function hypeEvents(history: MoveRecord[], after: Position, gameOver: boo
   if (enemyLosses.some((c) => c.role === 'queen')) out.push({ text: 'QUEEN DOWN!', level: 2 });
   if (rec.promotion) out.push({ text: 'PROMOTED!', level: 2 });
   if (rec.castle) out.push({ text: 'CASTLE ZOOM!', level: 1 });
+  if (!hints) return out;
   if (gameOver && after.isCheckmate()) out.push({ text: 'CHECKMATE!!!', level: 3 });
   else if (rec.check) out.push({ text: 'CHECK!!', level: 2 });
   if (!rec.moverDestroyed && isFork(after, rec)) out.push({ text: 'FORK!', level: 2 });

@@ -17,6 +17,15 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ fx: 'cartoon', realisticAnatomy: true }).realisticAnatomy).toBe(false);
     expect(normalizeSettings({ fx: 'gore', realisticAnatomy: true }).realisticAnatomy).toBe(true);
   });
+  it('gore fade seconds: default 1, clamped 0..30, half-second steps, garbage falls back', () => {
+    expect(normalizeSettings({}).goreFadeSec).toBe(1);
+    expect(normalizeSettings({ goreFadeSec: 0 }).goreFadeSec).toBe(0);
+    expect(normalizeSettings({ goreFadeSec: 99 }).goreFadeSec).toBe(30);
+    expect(normalizeSettings({ goreFadeSec: -3 }).goreFadeSec).toBe(0);
+    expect(normalizeSettings({ goreFadeSec: 2.3 }).goreFadeSec).toBe(2.5);
+    expect(normalizeSettings({ goreFadeSec: 'x' }).goreFadeSec).toBe(1);
+    expect(normalizeSettings({ goreFadeSec: Number.NaN }).goreFadeSec).toBe(1);
+  });
   it('clamps volumes', () => {
     const s = normalizeSettings({ sfxVolume: 4, musicVolume: -1 });
     expect([s.sfxVolume, s.musicVolume]).toEqual([1, 0]);
@@ -92,5 +101,19 @@ describe('ADHD options', () => {
     const a = new SettingsStore(st);
     a.update({ adhd: true, adhdFx: { ...a.get().adhdFx, rotation: false, zoom: false } });
     expect(new SettingsStore(st).get().adhdFx).toMatchObject({ rotation: false, zoom: false, shake: true });
+  });
+});
+
+describe('view mode', () => {
+  it('defaults to 3d, accepts 2d, rejects junk', () => {
+    expect(normalizeSettings({}).view).toBe('3d');
+    expect(normalizeSettings({ view: '2d' }).view).toBe('2d');
+    expect(normalizeSettings({ view: 'vr' }).view).toBe('3d');
+  });
+  it('switching view keeps every other setting', () => {
+    const st = new SettingsStore();
+    st.update({ fx: 'gore', adhd: true });
+    st.update({ view: '2d' });
+    expect(st.get()).toMatchObject({ view: '2d', fx: 'gore', adhd: true });
   });
 });

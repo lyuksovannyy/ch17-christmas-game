@@ -1,17 +1,19 @@
 import {
+  BackSide,
   ConeGeometry,
   CylinderGeometry,
   Group,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   SphereGeometry,
   TorusGeometry,
-  type BufferGeometry,
+  BufferGeometry,
 } from 'three';
 import type { Board } from 'chessops/board';
 import type { Color, Role, Square } from 'chessops/types';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { squareToWorld } from './coords';
 
 /** Poly Haven chess set: metres per square (a1 centre sits at 3.5 squares). */
@@ -56,59 +58,108 @@ const leafMat = new MeshStandardMaterial({ color: 0x1d6b2c, roughness: 0.6 });
 const berryMat = new MeshStandardMaterial({ color: 0xd4002a, roughness: 0.3, emissive: 0x330000 });
 const scarfMat = new MeshStandardMaterial({ color: 0x0f7a3a, roughness: 0.8 });
 
+/** Outline colour by piece value, like loot rarity: pawns none, minors blue, rook purple, queen orange, king gold. */
+export const OUTLINE_COLOR: Record<Role, number | undefined> = {
+  pawn: undefined,
+  knight: 0x3b8bff,
+  bishop: 0x3b8bff,
+  rook: 0xa64dff,
+  queen: 0xff7a1a,
+  king: 0xffb000,
+};
+/** Outline thickness in world units (1 = one square). */
+const OUTLINE_WORLD = 0.03;
+/** How far the hull sits behind the piece along the view ray (world units). */
+const OUTLINE_DEPTH_PUSH = 0.12;
+
+/** Welded copy with smooth normals, so the pushed-out hull has no cracks at hard edges. */
+const hullCache = new WeakMap<BufferGeometry, BufferGeometry>();
+function hullGeometry(src: BufferGeometry): BufferGeometry {
+  let g = hullCache.get(src);
+  if (!g) {
+    const bare = new BufferGeometry();
+    bare.setAttribute('position', src.getAttribute('position'));
+    if (src.index) bare.setIndex(src.index);
+    g = mergeVertices(bare, 1e-5);
+    g.computeVertexNormals();
+    hullCache.set(src, g);
+  }
+  return g;
+}
+
+/** Inverted hull: back faces pushed out along normals, drawn in a flat colour behind the piece. */
+function makeOutline(geometry: BufferGeometry, color: number, piece: MeshStandardMaterial): Mesh {
+  const mat = new MeshBasicMaterial({ color, side: BackSide, toneMapped: false, transparent: true });
+  const thickness = OUTLINE_WORLD / S;
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\ntransformed += normalize(normal) * ${thickness.toFixed(6)};`)
+      // slide the hull away along the view ray: same screen position, but behind the piece's own
+      // surface, so only the silhouette shows (no inner lines at collars/overhangs)
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);\nmvPosition.xyz += normalize(mvPosition.xyz) * ${OUTLINE_DEPTH_PUSH.toFixed(3)};\ngl_Position = projectionMatrix * mvPosition;`,
+      );
+  };
+  const outline = new Mesh(hullGeometry(geometry), mat);
+  outline.userData.outline = true;
+  outline.raycast = () => undefined;
+  // follow the piece's fades (fx fade the piece material)
+  outline.onBeforeRender = () => {
+    mat.opacity = piece.transparent ? piece.opacity : 1;
+  };
+  return outline;
+}
+
+/** Small Christmas accessories: kept compact so they never hide what the piece is. */
 function christmasDeco(role: Role): Object3D | undefined {
   const h = PIECE_HEIGHT[role];
   const g = new Group();
   switch (role) {
     case 'king': {
-      const hat = new Mesh(new ConeGeometry(0.2, 0.5, 20), hatMat);
-      hat.position.y = h + 0.2;
-      hat.rotation.z = -0.35;
-      const brim = new Mesh(new TorusGeometry(0.19, 0.06, 10, 24), furMat);
-      brim.rotation.x = Math.PI / 2;
-      brim.position.y = h - 0.03;
-      const ball = new Mesh(new SphereGeometry(0.07, 12, 10), furMat);
-      ball.position.set(0.17, h + 0.4, 0);
+      // little santa hat tucked behind the cross
+      const hat = new Mesh(new ConeGeometry(0.1, 0.22, 16), hatMat);
+      hat.position.set(0, h - 0.12, -0.06);
+      hat.rotation.x = -0.5;
+      const brim = new Mesh(new TorusGeometry(0.095, 0.028, 8, 20), furMat);
+      brim.rotation.x = Math.PI / 2 - 0.5;
+      brim.position.set(0, h - 0.22, -0.01);
+      const ball = new Mesh(new SphereGeometry(0.035, 10, 8), furMat);
+      ball.position.set(0, h - 0.03, -0.16);
       g.add(hat, brim, ball);
       break;
     }
     case 'queen': {
-      for (let i = 0; i < 3; i++) {
-        const leaf = new Mesh(new SphereGeometry(0.09, 8, 6), leafMat);
+      for (let i = 0; i < 2; i++) {
+        const leaf = new Mesh(new SphereGeometry(0.05, 8, 6), leafMat);
         leaf.scale.set(1.6, 0.35, 0.8);
-        const a = (i / 3) * Math.PI * 2;
-        leaf.position.set(Math.cos(a) * 0.12, h - 0.02, Math.sin(a) * 0.12);
-        leaf.rotation.y = -a;
+        leaf.position.set((i ? 1 : -1) * 0.05, h * 0.62, 0.13);
+        leaf.rotation.y = i ? 0.5 : -0.5;
         g.add(leaf);
       }
-      for (let i = 0; i < 3; i++) {
-        const b = new Mesh(new SphereGeometry(0.045, 10, 8), berryMat);
-        b.position.set((i - 1) * 0.06, h + 0.04, (i % 2) * 0.05);
-        g.add(b);
-      }
+      const b = new Mesh(new SphereGeometry(0.03, 10, 8), berryMat);
+      b.position.set(0, h * 0.62 + 0.02, 0.15);
+      g.add(b);
       break;
     }
     case 'rook': {
-      const snow = new Mesh(new CylinderGeometry(0.3, 0.33, 0.09, 20), furMat);
-      snow.position.y = h + 0.02;
+      const snow = new Mesh(new CylinderGeometry(0.22, 0.24, 0.035, 20), furMat);
+      snow.position.y = h - 0.01;
       g.add(snow);
       break;
     }
     case 'knight': {
-      const scarf = new Mesh(new TorusGeometry(0.22, 0.06, 8, 24), scarfMat);
+      const scarf = new Mesh(new TorusGeometry(0.18, 0.035, 8, 24), scarfMat);
       scarf.rotation.x = Math.PI / 2;
-      scarf.position.y = h * 0.52;
-      const tail = new Mesh(new CylinderGeometry(0.05, 0.06, 0.35, 8), scarfMat);
-      tail.position.set(0.18, h * 0.42, -0.1);
-      tail.rotation.z = 0.4;
-      g.add(scarf, tail);
+      scarf.position.y = h * 0.45;
+      g.add(scarf);
       break;
     }
     case 'pawn': {
-      const ball = new Mesh(new SphereGeometry(0.055, 10, 8), furMat);
-      ball.position.y = h + 0.03;
-      const cap = new Mesh(new ConeGeometry(0.11, 0.18, 14), hatMat);
-      cap.position.y = h - 0.05;
+      const cap = new Mesh(new ConeGeometry(0.065, 0.1, 12), hatMat);
+      cap.position.y = h + 0.02;
+      const ball = new Mesh(new SphereGeometry(0.025, 8, 6), furMat);
+      ball.position.y = h + 0.08;
       g.add(cap, ball);
       break;
     }
@@ -125,6 +176,8 @@ export class PieceSet {
   readonly group = new Group();
   private protos = new Map<string, { geometry: BufferGeometry; material: MeshStandardMaterial }>();
   private bySquare = new Map<Square, PieceView>();
+  /** hats/accessories and value outlines on new pieces (off in matchmaking) */
+  decor = true;
 
   constructor(gltfScene: Object3D) {
     // single-primitive nodes load as Mesh; multi-primitive ones (bishops) as Group of Meshes
@@ -150,9 +203,11 @@ export class PieceSet {
     mesh.scale.setScalar(S);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    const oc = OUTLINE_COLOR[role];
+    if (oc !== undefined && this.decor) mesh.add(makeOutline(proto.geometry, oc, material));
     const body = new Group();
     body.add(mesh);
-    const deco = christmasDeco(role);
+    const deco = this.decor ? christmasDeco(role) : undefined;
     if (deco) body.add(deco);
     const root = new Group();
     root.add(body);
@@ -178,7 +233,9 @@ export class PieceSet {
     view.root.removeFromParent();
     view.material.dispose();
     view.root.traverse((o) => {
-      if (o instanceof Mesh && o !== view.mesh) o.geometry.dispose();
+      if (!(o instanceof Mesh)) return;
+      if (o.userData.outline) (o.material as MeshBasicMaterial).dispose();
+      else if (o !== view.mesh) o.geometry.dispose();
     });
   }
 

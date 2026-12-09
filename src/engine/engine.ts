@@ -1,5 +1,5 @@
 import type { Variant } from '../core/rules';
-import { eloParams, ENGINE_ELO, parseBestMove, parseInfo, type InfoLine } from './uci';
+import { eloParams, ENGINE_ELO, lineCp, parseBestMove, parseInfo, pickWeakMove, type InfoLine } from './uci';
 
 export type EngineKind = 'stockfish' | 'fairy';
 
@@ -170,10 +170,12 @@ export class Engine {
       `setoption name UCI_LimitStrength value ${p.limitStrength}`,
       ...(p.uciElo !== undefined ? [`setoption name UCI_Elo value ${p.uciElo}`] : []),
       `setoption name Skill Level value ${p.skill}`,
-      'setoption name MultiPV value 1',
+      `setoption name MultiPV value ${p.weak?.multipv ?? 1}`,
     ];
     const r = await this.search(fen, moves, `go movetime ${ms}${p.depth ? ` depth ${p.depth}` : ''}`, setup);
-    return r.best;
+    if (!p.weak) return r.best;
+    const lines = r.lines.filter((l) => l.pv.length).map((l) => ({ move: l.pv[0], cp: lineCp(l.score) }));
+    return pickWeakMove(lines, p.weak) ?? r.best;
   }
 
   analyse(fen: string, opts: { depth: number; multipv?: number; onInfo?: (l: InfoLine) => void }): Promise<AnalyseResult> {

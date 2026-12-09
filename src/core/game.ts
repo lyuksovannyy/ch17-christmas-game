@@ -31,7 +31,13 @@ export interface GameConfig {
   timeControl?: TimeControl;
   /** DnD mode: every move rolls the luck wheel */
   luck?: boolean;
+  /** matchmaking: tournament rules, no hints, illegal moves are penalised */
+  tournament?: boolean;
 }
+
+/** Tournament rules: the 2nd illegal move loses; each 1st one gives the opponent 2 minutes. */
+export const ILLEGAL_LIMIT = 2;
+export const ILLEGAL_BONUS_MS = 120_000;
 
 /** `move`: a real move. `pass`: the move failed, turn skipped. `heart`: the piece died, turn passes. */
 export type RecordKind = 'move' | 'pass' | 'heart';
@@ -59,6 +65,8 @@ export class GameController {
   readonly clock: Clock | undefined;
   private pos: Position;
   private repetitions = new Map<string, number>();
+  /** illegal move attempts per side (matchmaking) */
+  readonly illegal: Record<Color, number> = { white: 0, black: 0 };
 
   constructor(
     readonly config: GameConfig,
@@ -199,8 +207,27 @@ export class GameController {
     const flagged = this.clock.flagged(this.now());
     if (!flagged) return undefined;
     this.clock.pause(this.now());
-    this.result = { winner: flagged === 'white' ? 'black' : 'white', reason: 'timeout' };
+    const other = flagged === 'white' ? 'black' : 'white';
+    // FIDE 6.9: no win on time if the opponent cannot possibly mate
+    this.result = { winner: this.pos.hasInsufficientMaterial(other) ? undefined : other, reason: 'timeout' };
     return this.result;
+  }
+
+  /**
+   * `color` tried an illegal move (matchmaking). First one: opponent gets 2 minutes.
+   * Reaching ILLEGAL_LIMIT loses the game. Returns the result if the game ended.
+   */
+  illegalAttempt(color: Color): GameResult | undefined {
+    if (this.over) return this.result;
+    this.illegal[color]++;
+    const other = color === 'white' ? 'black' : 'white';
+    if (this.illegal[color] >= ILLEGAL_LIMIT) {
+      this.result = { winner: other, reason: 'illegal' };
+      this.clock?.pause(this.now());
+      return this.result;
+    }
+    this.clock?.addTime(other, ILLEGAL_BONUS_MS);
+    return undefined;
   }
 
   resign(color: Color): GameResult {
