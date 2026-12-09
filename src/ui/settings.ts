@@ -1,0 +1,41 @@
+import type { FxMode, SettingsStore } from '../settings/store';
+import { field, h, modal, toggle } from './dom';
+
+const FX: [FxMode, string, string][] = [
+  ['none', '✨ Classic', 'Clean slides and fades.'],
+  ['cartoon', '🤪 Cartoon', 'Goofy per-piece moves and kills.'],
+  ['gore', '🩸 Gore', 'Pieces shatter and bleed. Debris stays on the board.'],
+];
+
+export function openSettings(store: SettingsStore): void {
+  const body = h('div', {});
+  const render = () => {
+    const s = store.get();
+    const vol = (v: number, set: (n: number) => void) => {
+      const r = h('input', { type: 'range', min: 0, max: 100, value: Math.round(v * 100), oninput: () => set(Number(r.value) / 100) });
+      return r;
+    };
+    const check = (label: string, on: boolean, set: (v: boolean) => void, disabled = false, hint?: string) =>
+      h('label', { class: `check ${disabled ? 'disabled' : ''}` }, toggle(on, (v) => (set(v), render()), disabled), h('span', {}, label), hint ? h('small', { style: 'opacity:.6' }, hint) : null);
+    body.replaceChildren(
+      h('h2', {}, '⚙ Settings'),
+      field(
+        'Kill & move effects',
+        h('div', { class: 'seg' }, ...FX.map(([id, label]) => h('button', { class: s.fx === id ? 'on' : '', title: FX.find((f) => f[0] === id)![2], onclick: () => (store.update({ fx: id }), render()) }, label))),
+        FX.find((f) => f[0] === s.fx)![2] + ' Cartoon and Gore are separate effect sets: one at a time.',
+      ),
+      check('Realistic anatomy (gore)', s.realisticAnatomy, (v) => store.update({ realisticAnatomy: v }), s.fx !== 'gore', s.fx !== 'gore' ? 'needs Gore' : undefined),
+      check('⚡ ADHD mode — hype popups, combos, shake, faster pacing', s.adhd, (v) => store.update({ adhd: v })),
+      check('Show eval bar during play', s.showEvalBar, (v) => store.update({ showEvalBar: v })),
+      check('Auto-flip board in local 2-player', s.autoFlip, (v) => store.update({ autoFlip: v })),
+      check('High graphics quality (bloom, shadows)', s.quality === 'high', (v) => store.update({ quality: v ? 'high' : 'low' })),
+      h('div', { class: 'grid2' },
+        field('Sound effects', vol(s.sfxVolume, (v) => store.update({ sfxVolume: v }))),
+        field('Music (Jingle Bells)', vol(s.musicVolume, (v) => store.update({ musicVolume: v }))),
+      ),
+      h('div', { class: 'actions' }, h('button', { onclick: () => close() }, 'Done')),
+    );
+  };
+  render();
+  const close = modal(body, { dismissable: true });
+}

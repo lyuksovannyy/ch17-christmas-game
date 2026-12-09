@@ -1,1 +1,52 @@
-# christmas-game
+# 🎄 Christmas Chess
+
+3D chess in the browser (three.js), always dressed for Christmas, with built-in Stockfish.
+
+## Features
+
+- **Modes:** vs Stockfish (levels 1–20), local 2-player hotseat, timed games (presets or custom base+increment).
+- **Variants:** Standard, Chess960 (any of the 960 starts), Atomic, King of the Hill, Three-check, Antichess, Horde, Racing Kings.
+- **Engines:** Stockfish 19 lite (single-threaded WASM) for standard/960; Fairy-Stockfish WASM for the other variants.
+- **After the match:** a recap with per-side accuracy, move classifications (brilliant → blunder), an eval graph and key moments. You can also replay the game in 3D or review it move by move with live multi-PV lines, best-move arrows and a sandbox for trying variations.
+- **Effects** (Settings):
+  - *Classic*: clean slides.
+  - *Cartoon*: each piece has its own move and kill animation. For example, the knight springs and stomps, and the rook drives like a truck and its victims run away screaming.
+  - *Gore*: pieces shatter and bleed. Debris and blood stay on the board, and a killer leaves bloody footprints on its next move. An optional *realistic anatomy* toggle adds innards.
+  - Cartoon and Gore are separate effect sets, so only one can be on at a time.
+- **ADHD mode:** hype popups (DOUBLE KILL!, FORK!, CHECK!!), a combo counter, screen shake, confetti, camera sway and faster animations.
+
+## Install & run
+
+Needs [Node.js](https://nodejs.org) 20.19+ or 22.12+.
+
+| | macOS / Linux | Windows |
+|---|---|---|
+| Install | `./install.sh` | `install.cmd` |
+| Play (optimized build, opens browser) | `./run.sh` | `run.cmd` |
+| Dev server with hot reload | `./run.sh dev` | `run.cmd dev` |
+
+`run` installs dependencies on first launch if needed. Default port 5173; override with `PORT=8080 ./run.sh` (Windows: `set PORT=8080` then `run.cmd`).
+
+Manual equivalent:
+
+```bash
+npm install
+npm run dev
+```
+
+The variant engine (Fairy-Stockfish) is multi-threaded and needs cross-origin isolation. The dev and preview servers send the `COOP`/`COEP` headers. Configure the same headers on any static host you deploy to.
+
+```bash
+npm run lint && npm run typecheck && npm test
+npm run build && npm run preview
+```
+
+## Credits & licences
+
+- Chess set model: [“Chess Set” by Riley Queen, Poly Haven](https://polyhaven.com/a/chess_set), **CC0**.
+- [Stockfish.js](https://github.com/nmrugg/stockfish.js) (Stockfish 19), **GPL-3.0**.
+- [Fairy-Stockfish WASM](https://github.com/fairy-stockfish/fairy-stockfish.wasm), **GPL-3.0**.
+- [chessops](https://github.com/niklasf/chessops) (rules, PGN), **GPL-3.0**.
+- Music: *Jingle Bells* (J. L. Pierpont, 1857, public domain), synthesised at runtime. All sound effects are generated procedurally.
+
+This project is licensed under **GPL-3.0-or-later** (see `LICENSE`).

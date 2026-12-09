@@ -1,0 +1,33 @@
+{
+  "name": "christmas-chess",
+  "private": true,
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "postinstall": "node scripts/copy-engines.mjs",
+    "predev": "node scripts/copy-engines.mjs",
+    "prebuild": "node scripts/copy-engines.mjs"
+  },
+  "dependencies": {
+    "chessops": "^0.15.2",
+    "fairy-stockfish-nnue.wasm": "^1.1.12",
+    "stockfish": "^19.0.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/three": "^0.187.0",
+    "eslint": "^10.16.0",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.2",
+    "vitest": "^4.1.12"
+  }
+}
