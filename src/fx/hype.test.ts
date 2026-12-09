@@ -3,7 +3,7 @@ import { GameController } from '../core/game';
 import { captureStreak, hypeEvents } from './hype';
 
 const play = (moves: string[]) => {
-  const g = new GameController({ mode: 'local', variant: 'standard', humanColor: 'white', engineLevel: 1 });
+  const g = new GameController({ mode: 'local', variant: 'standard', humanColor: 'white', engineElo: 1500 });
   for (const m of moves) if (!g.tryEngineMove(m)) throw new Error(`illegal ${m}`);
   return g;
 };

@@ -1,30 +1,31 @@
 import { TIME_PRESETS } from '../core/clock';
 import type { GameConfig, Mode } from '../core/game';
 import { VARIANTS, type Variant } from '../core/rules';
-import { engineAvailable } from '../engine/engine';
+import { engineAvailable, engineKindFor } from '../engine/engine';
+import { ELO_DEFAULT, ELO_MAX, ELO_MIN, eloLabel, ENGINE_ELO } from '../engine/uci';
 import { field, h, modal, select } from './dom';
 
-const KEY = 'xmas-chess.lastGame.v1';
+const KEY = 'xmas-chess.lastGame.v2';
 
 interface MenuState {
   mode: Mode;
   variant: Variant;
   color: 'white' | 'black' | 'random';
-  level: number;
+  elo: number;
   timeId: string;
   customBase: number;
   customInc: number;
   idx960: number;
 }
 
-const DEFAULT: MenuState = { mode: 'engine', variant: 'standard', color: 'white', level: 5, timeId: 'none', customBase: 5, customInc: 3, idx960: 518 };
+const DEFAULT: MenuState = { mode: 'engine', variant: 'standard', color: 'white', elo: ELO_DEFAULT, timeId: 'none', customBase: 5, customInc: 3, idx960: 518 };
 
 function load(): MenuState {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<MenuState>;
     const s = { ...DEFAULT, ...raw };
     if (!VARIANTS.some((v) => v.id === s.variant)) s.variant = DEFAULT.variant;
-    s.level = Math.min(20, Math.max(1, Number(s.level) || DEFAULT.level));
+    s.elo = Math.min(ELO_MAX, Math.max(ELO_MIN, Math.round(Number(s.elo) / 50) * 50 || DEFAULT.elo));
     s.idx960 = Math.min(959, Math.max(0, Math.floor(Number(s.idx960)) || 0));
     return s;
   } catch {
@@ -44,11 +45,16 @@ export function showMenu(): Promise<GameConfig> {
         h('div', { class: 'seg' }, ...opts.map(([v, l]) => h('button', { class: v === cur ? 'on' : '', onclick: () => (set(v), render()) }, l)));
       const variantInfo = VARIANTS.find((v) => v.id === s.variant)!;
       const engineOk = engineAvailable(s.variant);
-      const level = h('input', { type: 'range', min: 1, max: 20, value: s.level, oninput: () => {
-        s.level = Number(level.value);
-        lvlLabel.textContent = `Level ${s.level} / 20`;
+      const range = ENGINE_ELO[engineKindFor(s.variant)];
+      const eloNote = () =>
+        s.elo >= range.max ? 'full strength' : s.elo < range.min ? `approximate (engine floor ${range.min})` : 'native UCI_Elo';
+      const elo = h('input', { type: 'range', min: ELO_MIN, max: ELO_MAX, step: 50, value: s.elo, oninput: () => {
+        s.elo = Number(elo.value);
+        eloText.textContent = eloLabel(s.elo);
+        eloHint.textContent = eloNote();
       } });
-      const lvlLabel = h('span', {}, `Level ${s.level} / 20`);
+      const eloText = h('span', {}, eloLabel(s.elo));
+      const eloHint = h('small', { style: 'display:block;opacity:.6' }, eloNote());
       const idx = h('input', { type: 'number', min: 0, max: 959, value: s.idx960, style: 'width:6em', onchange: () => {
         s.idx960 = Math.min(959, Math.max(0, Math.floor(Number(idx.value)) || 0));
         idx.value = String(s.idx960);
@@ -65,7 +71,7 @@ export function showMenu(): Promise<GameConfig> {
             ? field('Chess960 position (0–959)', h('div', { class: 'row' }, idx, h('button', { class: 'ghost', onclick: () => ((s.idx960 = Math.floor(Math.random() * 960)), render()) }, '🎲 Random')))
             : null,
           s.mode === 'engine' ? field('Play as', seg<MenuState['color']>([['white', '⚪ White'], ['black', '⚫ Black'], ['random', '🎲']], s.color, (v) => (s.color = v))) : null,
-          s.mode === 'engine' ? field('Stockfish strength', h('div', {}, level, h('div', {}, lvlLabel))) : null,
+          s.mode === 'engine' ? field('Stockfish strength', h('div', {}, elo, h('div', {}, eloText, eloHint))) : null,
           field('Time control', select([...TIME_PRESETS.map((p) => ({ value: p.id, label: p.label })), { value: 'custom', label: 'Custom…' }], s.timeId, (v) => ((s.timeId = v), render()))),
           s.timeId === 'custom' ? field('Minutes + increment (s)', h('div', { class: 'row' }, base, '+', inc)) : null,
         ),
@@ -88,7 +94,7 @@ export function showMenu(): Promise<GameConfig> {
         variant: s.variant,
         chess960Index: s.variant === 'chess960' ? s.idx960 : undefined,
         humanColor,
-        engineLevel: s.level,
+        engineElo: s.elo,
         timeControl,
       });
     };

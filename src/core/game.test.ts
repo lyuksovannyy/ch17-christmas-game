@@ -5,7 +5,7 @@ import { GameController, type GameConfig } from './game';
 import { gameToPgn } from './pgn';
 
 const sq = (n: string) => parseSquare(n)!;
-const base: GameConfig = { mode: 'local', variant: 'standard', humanColor: 'white', engineLevel: 5 };
+const base: GameConfig = { mode: 'local', variant: 'standard', humanColor: 'white', engineElo: 1500 };
 
 describe('Clock', () => {
   it('runs down the active side and adds increment on press', () => {

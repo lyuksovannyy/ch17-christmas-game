@@ -229,7 +229,7 @@ class App {
     this.resetBoard(this.game.position);
     this.phase = 'play';
     this.hype.reset();
-    const engineName = `🤖 Stockfish L${cfg.engineLevel}`;
+    const engineName = `🤖 Stockfish ${cfg.engineElo}`;
     const name = (c: Color) => (cfg.mode === 'local' ? (c === 'white' ? 'Player 1' : 'Player 2') : c === cfg.humanColor ? 'You' : engineName);
     this.hud.el.style.display = '';
     this.hud.setToolbarVisible(true);
@@ -348,7 +348,7 @@ class App {
     this.hud.setStatus('Stockfish is thinking…');
     const left = g.clock?.remaining(g.turn, performance.now());
     const t0 = performance.now();
-    const uci = await e.bestMove(g.startFen, g.engineMoves(), g.config.engineLevel, left ? left / 25 : undefined);
+    const uci = await e.bestMove(g.startFen, g.engineMoves(), g.config.engineElo, left ? left / 25 : undefined);
     // tiny human-like pause so instant replies don't feel robotic
     const minThink = 350 - (performance.now() - t0);
     if (minThink > 0) await new Promise((r) => setTimeout(r, minThink));

@@ -1,5 +1,5 @@
 import type { Variant } from '../core/rules';
-import { levelParams, parseBestMove, parseInfo, type InfoLine } from './uci';
+import { eloParams, ENGINE_ELO, parseBestMove, parseInfo, type InfoLine } from './uci';
 
 export type EngineKind = 'stockfish' | 'fairy';
 
@@ -162,13 +162,17 @@ export class Engine {
     });
   }
 
-  async bestMove(fen: string, moves: string[], level: number, maxMs?: number): Promise<string | null> {
-    const p = levelParams(level);
-    const ms = maxMs ? Math.min(p.movetimeMs, maxMs) : p.movetimeMs;
-    const r = await this.search(fen, moves, `go movetime ${Math.max(50, ms)} depth ${p.depth}`, [
+  /** Best move at a target Elo (see `eloParams`). `maxMs` caps think time (clock). */
+  async bestMove(fen: string, moves: string[], elo: number, maxMs?: number): Promise<string | null> {
+    const p = eloParams(elo, ENGINE_ELO[this.kind]);
+    const ms = Math.max(50, maxMs ? Math.min(p.movetimeMs, maxMs) : p.movetimeMs);
+    const setup = [
+      `setoption name UCI_LimitStrength value ${p.limitStrength}`,
+      ...(p.uciElo !== undefined ? [`setoption name UCI_Elo value ${p.uciElo}`] : []),
       `setoption name Skill Level value ${p.skill}`,
       'setoption name MultiPV value 1',
-    ]);
+    ];
+    const r = await this.search(fen, moves, `go movetime ${ms}${p.depth ? ` depth ${p.depth}` : ''}`, setup);
     return r.best;
   }
 
@@ -177,7 +181,11 @@ export class Engine {
       fen,
       [],
       `go depth ${opts.depth}`,
-      ['setoption name Skill Level value 20', `setoption name MultiPV value ${opts.multipv ?? 1}`],
+      [
+        'setoption name UCI_LimitStrength value false',
+        'setoption name Skill Level value 20',
+        `setoption name MultiPV value ${opts.multipv ?? 1}`,
+      ],
       opts.onInfo,
     );
   }

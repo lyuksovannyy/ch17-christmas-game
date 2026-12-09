@@ -4,7 +4,7 @@
 
 ## Features
 
-- **Modes:** vs Stockfish (levels 1–20), local 2-player hotseat, timed games (presets or custom base+increment).
+- **Modes:** vs Stockfish by Elo (400–3200; uses the engine's native `UCI_Elo` inside its range, an approximation below it, full strength at the top), local 2-player hotseat, timed games (presets or custom base+increment).
 - **Variants:** Standard, Chess960 (any of the 960 starts), Atomic, King of the Hill, Three-check, Antichess, Horde, Racing Kings.
 - **Engines:** Stockfish 19 lite (single-threaded WASM) for standard/960; Fairy-Stockfish WASM for the other variants.
 - **After the match:** a recap with per-side accuracy, move classifications (brilliant → blunder), an eval graph and key moments. You can also replay the game in 3D or review it move by move with live multi-PV lines, best-move arrows and a sandbox for trying variations.

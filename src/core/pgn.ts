@@ -5,7 +5,7 @@ import { createPosition } from './rules';
 export function gameToPgn(game: GameController, date = new Date()): string {
   const g = defaultGame<PgnNodeData>();
   const { config } = game;
-  const engine = `Stockfish (level ${config.engineLevel})`;
+  const engine = `Stockfish (${config.engineElo} Elo)`;
   const name = (color: 'white' | 'black') =>
     config.mode === 'local' ? `Player ${color === 'white' ? 1 : 2}` : color === config.humanColor ? 'You' : engine;
   g.headers.set('Event', 'Christmas Chess');

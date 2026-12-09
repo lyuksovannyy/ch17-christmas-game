@@ -54,12 +54,65 @@ export function parseBestMove(line: string): string | null | undefined {
   return m[1] === '(none)' || m[1] === '0000' ? null : m[1];
 }
 
-/** Map level 1..20 to engine knobs. */
-export function levelParams(level: number): { skill: number; movetimeMs: number; depth: number } {
-  const l = Math.min(20, Math.max(1, Math.round(level)));
+/** Elo range offered in the menu. */
+export const ELO_MIN = 400;
+export const ELO_MAX = 3200;
+export const ELO_DEFAULT = 1200;
+
+export interface EngineStrength {
+  /** UCI_Elo spin range reported by the engine's `uci` output */
+  min: number;
+  max: number;
+  /** lowest Skill Level the engine accepts */
+  skillMin: number;
+}
+
+/** Ranges from each engine's `uci` options (Stockfish 19 lite, Fairy-Stockfish 1.1.12). */
+export const ENGINE_ELO = {
+  stockfish: { min: 1320, max: 3190, skillMin: 0 },
+  fairy: { min: 500, max: 2850, skillMin: -20 },
+} as const satisfies Record<string, EngineStrength>;
+
+export interface StrengthParams {
+  limitStrength: boolean;
+  uciElo?: number;
+  skill: number;
+  /** depth cap (only used below the engine's native Elo floor) */
+  depth?: number;
+  movetimeMs: number;
+}
+
+/**
+ * Map a target Elo to engine settings.
+ * Inside the engine's range: native UCI_LimitStrength + UCI_Elo.
+ * Below it: lowest skill levels + shallow depth (approximation).
+ * At/above its max: unrestricted full strength.
+ */
+export function eloParams(elo: number, range: EngineStrength): StrengthParams {
+  const e = Math.min(ELO_MAX, Math.max(ELO_MIN, Number.isFinite(elo) ? elo : ELO_MIN));
+  if (e >= range.max) return { limitStrength: false, skill: 20, movetimeMs: 1500 };
+  if (e >= range.min) return { limitStrength: true, uciElo: Math.round(e), skill: 20, movetimeMs: 700 };
+  // 0..1 position inside the sub-native band
+  const t = range.min > ELO_MIN ? (e - ELO_MIN) / (range.min - ELO_MIN) : 1;
   return {
-    skill: l === 20 ? 20 : l - 1,
-    movetimeMs: 100 + l * 75,
-    depth: l <= 4 ? l * 2 : l <= 10 ? 4 + l : 30,
+    limitStrength: false,
+    skill: Math.round(range.skillMin + t * (3 - range.skillMin)),
+    depth: 1 + Math.floor(t * 4),
+    movetimeMs: 250,
   };
+}
+
+const ELO_TIERS: [number, string][] = [
+  [800, 'Beginner'],
+  [1200, 'Casual'],
+  [1600, 'Club player'],
+  [2000, 'Strong club'],
+  [2300, 'Expert'],
+  [2600, 'Master'],
+  [2900, 'Grandmaster'],
+];
+
+export function eloLabel(elo: number): string {
+  const tier = ELO_TIERS.find(([max]) => elo < max)?.[1] ?? 'Superhuman';
+  return `${Math.round(elo)} Elo · ${tier}`;
 }

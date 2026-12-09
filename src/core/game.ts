@@ -24,7 +24,8 @@ export interface GameConfig {
   chess960Index?: number;
   /** human colour in engine mode */
   humanColor: Color;
-  engineLevel: number;
+  /** target engine strength in Elo (engine mode) */
+  engineElo: number;
   timeControl?: TimeControl;
 }
 
