@@ -3,11 +3,28 @@
 export type FxMode = 'none' | 'cartoon' | 'gore';
 export type Quality = 'low' | 'high';
 
+/** Individually toggleable parts of ADHD mode (all apply only while `adhd` is on). */
+export const ADHD_OPTIONS = [
+  { key: 'popups', label: 'Hype popups (DOUBLE KILL!, FORK!…)' },
+  { key: 'combo', label: 'Combo counter' },
+  { key: 'shake', label: 'Screen shake' },
+  { key: 'zoom', label: 'Camera zoom punch' },
+  { key: 'rotation', label: 'Camera rotation (sway)' },
+  { key: 'confetti', label: 'Confetti bursts' },
+  { key: 'sounds', label: 'Hype sounds' },
+  { key: 'glow', label: 'Pulsing turn glow' },
+  { key: 'fastPacing', label: 'Faster animations' },
+] as const;
+
+export type AdhdOption = (typeof ADHD_OPTIONS)[number]['key'];
+export type AdhdFx = Record<AdhdOption, boolean>;
+
 export interface Settings {
   fx: FxMode;
   /** only meaningful with fx === 'gore' */
   realisticAnatomy: boolean;
   adhd: boolean;
+  adhdFx: AdhdFx;
   sfxVolume: number;
   musicVolume: number;
   showEvalBar: boolean;
@@ -19,6 +36,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   fx: 'cartoon',
   realisticAnatomy: false,
   adhd: false,
+  adhdFx: Object.freeze(Object.fromEntries(ADHD_OPTIONS.map((o) => [o.key, true])) as AdhdFx),
   sfxVolume: 0.7,
   musicVolume: 0.35,
   showEvalBar: false,
@@ -30,6 +48,14 @@ const clamp01 = (v: unknown, d: number) => (typeof v === 'number' && Number.isFi
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
 const oneOf = <T extends string>(v: unknown, opts: readonly T[], d: T): T => (opts.includes(v as T) ? (v as T) : d);
 
+function normalizeAdhdFx(raw: unknown): AdhdFx {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return Object.fromEntries(ADHD_OPTIONS.map((o) => [o.key, bool(r[o.key], DEFAULT_SETTINGS.adhdFx[o.key])])) as AdhdFx;
+}
+
+/** True when ADHD mode is on and this part of it is enabled. */
+export const adhdOn = (s: Settings, key: AdhdOption): boolean => s.adhd && s.adhdFx[key];
+
 /** Validate arbitrary input into a consistent Settings object. */
 export function normalizeSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -39,6 +65,7 @@ export function normalizeSettings(raw: unknown): Settings {
     fx,
     realisticAnatomy: fx === 'gore' && bool(r.realisticAnatomy, d.realisticAnatomy),
     adhd: bool(r.adhd, d.adhd),
+    adhdFx: normalizeAdhdFx(r.adhdFx),
     sfxVolume: clamp01(r.sfxVolume, d.sfxVolume),
     musicVolume: clamp01(r.musicVolume, d.musicVolume),
     showEvalBar: bool(r.showEvalBar, d.showEvalBar),

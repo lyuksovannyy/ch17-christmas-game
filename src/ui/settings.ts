@@ -1,4 +1,4 @@
-import type { FxMode, SettingsStore } from '../settings/store';
+import { ADHD_OPTIONS, type FxMode, type SettingsStore } from '../settings/store';
 import { field, h, modal, toggle } from './dom';
 
 const FX: [FxMode, string, string][] = [
@@ -25,7 +25,10 @@ export function openSettings(store: SettingsStore): void {
         FX.find((f) => f[0] === s.fx)![2] + ' Cartoon and Gore are separate effect sets: one at a time.',
       ),
       check('Realistic anatomy (gore)', s.realisticAnatomy, (v) => store.update({ realisticAnatomy: v }), s.fx !== 'gore', s.fx !== 'gore' ? 'needs Gore' : undefined),
-      check('⚡ ADHD mode — hype popups, combos, shake, faster pacing', s.adhd, (v) => store.update({ adhd: v })),
+      check('⚡ ADHD mode', s.adhd, (v) => store.update({ adhd: v }), false, 'pick the parts you want below'),
+      h('div', { class: 'subopts' },
+        ...ADHD_OPTIONS.map((o) => check(o.label, s.adhdFx[o.key], (v) => store.update({ adhdFx: { ...s.adhdFx, [o.key]: v } }), !s.adhd)),
+      ),
       check('Show eval bar during play', s.showEvalBar, (v) => store.update({ showEvalBar: v })),
       check('Auto-flip board in local 2-player', s.autoFlip, (v) => store.update({ autoFlip: v })),
       check('High graphics quality (bloom, shadows)', s.quality === 'high', (v) => store.update({ quality: v ? 'high' : 'low' })),

@@ -55,6 +55,9 @@ select option { background: var(--ink); }
 .field small { opacity: 0.6; }
 .check { display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0; }
 .check.disabled { opacity: 0.45; }
+.subopts { margin: 0 0 0.4rem 1.7rem; padding-left: 0.6rem; border-left: 2px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.8rem; }
+.subopts .check { padding: 0.15rem 0; font-size: 0.9rem; }
+@media (max-width: 760px) { .subopts { grid-template-columns: 1fr; } }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .seg button { border-radius: 0; border: 0; background: transparent; box-shadow: none; flex: 1; }
 .seg button.on { background: linear-gradient(#d4243f, var(--red-d)); }
@@ -124,7 +127,7 @@ select option { background: var(--ink); }
 }
 .combo { position: absolute; left: 18px; bottom: 80px; font: 900 1.4rem Impact, sans-serif; color: var(--gold); text-shadow: 2px 2px 0 #6b0010; transition: transform 0.15s; }
 .combo.bump { transform: scale(1.5) rotate(-6deg); }
-.adhd .player.active { animation: glow 0.9s infinite alternate; }
+body.adhd-glow .player.active { animation: glow 0.9s infinite alternate; }
 @keyframes glow { to { box-shadow: 0 0 0 3px #ff3b5c, 0 0 34px rgba(255, 59, 92, 0.6); } }
 
 @media (max-width: 760px) {

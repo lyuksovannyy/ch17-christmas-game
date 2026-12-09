@@ -13,7 +13,7 @@
   - *Cartoon*: each piece has its own move and kill animation. For example, the knight springs and stomps, and the rook drives like a truck and its victims run away screaming.
   - *Gore*: pieces shatter and bleed. Debris and blood stay on the board, and a killer leaves bloody footprints on its next move. An optional *realistic anatomy* toggle adds innards.
   - Cartoon and Gore are separate effect sets, so only one can be on at a time.
-- **ADHD mode:** hype popups (DOUBLE KILL!, FORK!, CHECK!!), a combo counter, screen shake, confetti, camera sway and faster animations.
+- **ADHD mode:** hype popups (DOUBLE KILL!, FORK!, CHECK!!), a combo counter, screen shake, camera zoom punch, camera rotation (sway), confetti, hype sounds, a pulsing turn glow and faster animations. Each part has its own toggle in Settings, so you can, for example, turn off camera rotation and keep the rest.
 
 ## Install & run
 

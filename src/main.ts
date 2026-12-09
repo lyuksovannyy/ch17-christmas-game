@@ -37,7 +37,7 @@ import { ChristmasScene } from './scene/christmas';
 import { animateMove } from './scene/moveAnimator';
 import { PieceSet } from './scene/pieces';
 import { Stage } from './scene/stage';
-import { SettingsStore, type FxMode, type Settings } from './settings/store';
+import { adhdOn, SettingsStore, type FxMode, type Settings } from './settings/store';
 import { h, uiRoot } from './ui/dom';
 import { Hud } from './ui/hud';
 import { HypeOverlay } from './ui/hypeOverlay';
@@ -121,9 +121,9 @@ class App {
   }
 
   private applySettings(s: Settings): void {
-    animator.speed = s.adhd ? 1.6 : 1;
-    this.stage.sway = s.adhd ? 0.25 : 0;
-    this.hype.setVisible(s.adhd);
+    animator.speed = adhdOn(s, 'fastPacing') ? 1.6 : 1;
+    this.stage.sway = adhdOn(s, 'rotation') ? 0.25 : 0;
+    this.hype.configure({ popups: adhdOn(s, 'popups'), combo: adhdOn(s, 'combo'), glow: adhdOn(s, 'glow') });
     this.sfx.setVolumes(s.sfxVolume, s.musicVolume);
     this.stage.setQuality(s.quality);
     if (!s.showEvalBar && this.phase === 'play') this.hud.setEval(undefined);
@@ -302,18 +302,21 @@ class App {
     this.hud.setMoves(g.records);
     this.hud.setCaptured(g.records);
     if (rec.check) this.sfx.play('check');
-    if (this.settings.get().adhd) {
+    const s = this.settings.get();
+    if (s.adhd) {
       const ev = hypeEvents(g.records, g.position, g.over);
       this.hype.tick(ev.length > 0);
       if (ev.length) {
         const lvl = Math.max(...ev.map((e) => e.level));
         this.hype.show(ev);
-        this.stage.shake(0.12 * lvl);
-        this.stage.bump(2 + lvl * 1.5);
-        this.sfx.play('hype', lvl / 2);
-        const at = (this.pieces.at(rec.to)?.root.position ?? new Vector3()).clone().setY(1.2);
-        this.particles.burst({ at, count: 30 * lvl, color: [0xff3040, 0xffd54a, 0x30ff60, 0x40a0ff, 0xffffff], glow: true, speed: 5, up: 4, gravity: 6 });
-      } else {
+        if (adhdOn(s, 'shake')) this.stage.shake(0.12 * lvl);
+        if (adhdOn(s, 'zoom')) this.stage.bump(2 + lvl * 1.5);
+        if (adhdOn(s, 'sounds')) this.sfx.play('hype', lvl / 2);
+        if (adhdOn(s, 'confetti')) {
+          const at = (this.pieces.at(rec.to)?.root.position ?? new Vector3()).clone().setY(1.2);
+          this.particles.burst({ at, count: 30 * lvl, color: [0xff3040, 0xffd54a, 0x30ff60, 0x40a0ff, 0xffffff], glow: true, speed: 5, up: 4, gravity: 6 });
+        }
+      } else if (adhdOn(s, 'zoom')) {
         this.stage.bump(1.2);
       }
     }

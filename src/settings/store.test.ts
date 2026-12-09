@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, normalizeSettings, SettingsStore, type KeyValueStorage } from './store';
+import { ADHD_OPTIONS, adhdOn, DEFAULT_SETTINGS, normalizeSettings, SettingsStore, type KeyValueStorage } from './store';
 
 const mem = (init?: string): KeyValueStorage & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -58,5 +58,39 @@ describe('SettingsStore', () => {
     off();
     s.update({ fx: 'none' });
     expect(seen).toEqual(['cartoon->gore']);
+  });
+});
+
+describe('ADHD options', () => {
+  it('all sub-options default on, master off', () => {
+    const s = normalizeSettings(undefined);
+    expect(s.adhd).toBe(false);
+    expect(ADHD_OPTIONS.every((o) => s.adhdFx[o.key])).toBe(true);
+    expect(adhdOn(s, 'rotation')).toBe(false);
+  });
+  it('one option can be disabled while the rest stay on', () => {
+    const st = new SettingsStore();
+    st.update({ adhd: true });
+    st.update({ adhdFx: { ...st.get().adhdFx, rotation: false } });
+    expect(adhdOn(st.get(), 'rotation')).toBe(false);
+    expect(adhdOn(st.get(), 'shake')).toBe(true);
+    expect(adhdOn(st.get(), 'popups')).toBe(true);
+  });
+  it('master switch gates every option', () => {
+    const s = normalizeSettings({ adhd: false, adhdFx: { shake: true } });
+    expect(ADHD_OPTIONS.some((o) => adhdOn(s, o.key))).toBe(false);
+  });
+  it('fills missing / invalid option values from defaults (old saved settings)', () => {
+    const s = normalizeSettings({ adhd: true, adhdFx: { rotation: false, shake: 'no', bogus: false } });
+    expect(s.adhdFx.rotation).toBe(false);
+    expect(s.adhdFx.shake).toBe(true);
+    expect('bogus' in s.adhdFx).toBe(false);
+    expect(normalizeSettings({ adhd: true, adhdFx: null }).adhdFx).toEqual(DEFAULT_SETTINGS.adhdFx);
+  });
+  it('persists sub-options', () => {
+    const st = mem();
+    const a = new SettingsStore(st);
+    a.update({ adhd: true, adhdFx: { ...a.get().adhdFx, rotation: false, zoom: false } });
+    expect(new SettingsStore(st).get().adhdFx).toMatchObject({ rotation: false, zoom: false, shake: true });
   });
 });
