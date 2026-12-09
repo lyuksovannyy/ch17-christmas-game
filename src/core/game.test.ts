@@ -85,3 +85,55 @@ describe('GameController', () => {
     expect(pgn).toContain('1. g3');
   });
 });
+
+describe('GameController DnD luck', () => {
+  const luck: GameConfig = { ...base, luck: true };
+  it('fail skips the turn without moving', () => {
+    const g = new GameController(luck);
+    const e4 = g.resolve(sq('e2'), sq('e4'))!;
+    const r = g.applyPlan({ outcome: 'fail', intended: e4 });
+    expect(r).toMatchObject({ kind: 'pass', luck: 'fail', san: '--', from: sq('e2'), to: sq('e2'), captured: [] });
+    expect(g.turn).toBe('black');
+    expect(g.position.board.get(sq('e2'))?.role).toBe('pawn');
+  });
+  it('heart attack removes the piece and passes the turn', () => {
+    const g = new GameController(luck);
+    const nf3 = g.resolve(sq('g1'), sq('f3'))!;
+    const r = g.applyPlan({ outcome: 'heart', intended: nf3 });
+    expect(r).toMatchObject({ kind: 'heart', san: '💔Ng1', moverDestroyed: true });
+    expect(r.captured).toEqual([{ role: 'knight', color: 'white', square: sq('g1') }]);
+    expect(g.position.board.get(sq('g1'))).toBeUndefined();
+    expect(g.turn).toBe('black');
+  });
+  it('misclick plays the substitute move and remembers the intended one', () => {
+    const g = new GameController(luck);
+    const e4 = g.resolve(sq('e2'), sq('e4'))!;
+    const e3 = g.resolve(sq('e2'), sq('e3'))!;
+    const r = g.applyPlan({ outcome: 'misclick', intended: e4, move: e3 });
+    expect(r).toMatchObject({ kind: 'move', luck: 'misclick', san: 'e3', intended: e4 });
+  });
+  it('engine searches from the current FEN once luck broke the move chain', () => {
+    const g = new GameController(luck);
+    g.applyPlan({ outcome: 'success', intended: g.resolve(sq('e2'), sq('e4'))! });
+    expect(g.engineStart()).toEqual({ fen: g.startFen, moves: ['e2e4'] });
+    g.applyPlan({ outcome: 'fail', intended: g.resolve(sq('e7'), sq('e5'))! });
+    const s = g.engineStart();
+    expect(s.moves).toEqual([]);
+    expect(s.fen.split(' ')[1]).toBe('w');
+  });
+  it('a successful mating move still ends the game', () => {
+    const g = new GameController(luck);
+    for (const m of ['f2f3', 'e7e5', 'g2g4']) g.tryEngineMove(m);
+    const qh4 = g.resolve(sq('d8'), sq('h4'))!;
+    g.applyPlan({ outcome: 'success', intended: qh4 });
+    expect(g.result?.reason).toBe('checkmate');
+  });
+  it('PGN writes luck events as null moves with comments', () => {
+    const g = new GameController(luck);
+    g.applyPlan({ outcome: 'fail', intended: g.resolve(sq('e2'), sq('e4'))! });
+    g.applyPlan({ outcome: 'heart', intended: g.resolve(sq('g8'), sq('f6'))! });
+    const pgn = gameToPgn(g);
+    expect(pgn).toContain('1. -- { DnD: move from e2 failed } --');
+    expect(pgn).toContain('{ DnD: knight on g8 died of a heart attack }');
+  });
+});

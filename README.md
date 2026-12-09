@@ -5,6 +5,7 @@
 ## Features
 
 - **Modes:** vs Stockfish by Elo (400–3200; uses the engine's native `UCI_Elo` inside its range, an approximation below it, full strength at the top), local 2-player hotseat, timed games (presets or custom base+increment).
+- **DnD mode** (menu toggle): every move, for both sides, spins a luck wheel with four equal-looking slices. The real odds are Success 70%, Fail 12% (the turn is skipped), Misclick 13% (the piece lands on a neighbouring legal square instead) and Heart attack 5% (the piece dies; it explodes in Gore mode; kings are immune). Outcomes that would make the position illegal, such as skipping a turn while in check or a pinned piece dying, are never rolled. In ADHD mode the wheel becomes a 3-reel slot machine that lands three in a row.
 - **Variants:** Standard, Chess960 (any of the 960 starts), Atomic, King of the Hill, Three-check, Antichess, Horde, Racing Kings.
 - **Engines:** Stockfish 19 lite (single-threaded WASM) for standard/960; Fairy-Stockfish WASM for the other variants.
 - **After the match:** a recap with per-side accuracy, move classifications (brilliant → blunder), an eval graph and key moments. You can also replay the game in 3D or review it move by move with live multi-PV lines, best-move arrows and a sandbox for trying variations.

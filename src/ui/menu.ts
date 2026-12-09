@@ -3,7 +3,7 @@ import type { GameConfig, Mode } from '../core/game';
 import { VARIANTS, type Variant } from '../core/rules';
 import { engineAvailable, engineKindFor } from '../engine/engine';
 import { ELO_DEFAULT, ELO_MAX, ELO_MIN, eloLabel, ENGINE_ELO } from '../engine/uci';
-import { field, h, modal, select } from './dom';
+import { field, h, modal, select, toggle } from './dom';
 
 const KEY = 'xmas-chess.lastGame.v2';
 
@@ -16,9 +16,10 @@ interface MenuState {
   customBase: number;
   customInc: number;
   idx960: number;
+  luck: boolean;
 }
 
-const DEFAULT: MenuState = { mode: 'engine', variant: 'standard', color: 'white', elo: ELO_DEFAULT, timeId: 'none', customBase: 5, customInc: 3, idx960: 518 };
+const DEFAULT: MenuState = { mode: 'engine', variant: 'standard', color: 'white', elo: ELO_DEFAULT, timeId: 'none', customBase: 5, customInc: 3, idx960: 518, luck: false };
 
 function load(): MenuState {
   try {
@@ -26,6 +27,7 @@ function load(): MenuState {
     const s = { ...DEFAULT, ...raw };
     if (!VARIANTS.some((v) => v.id === s.variant)) s.variant = DEFAULT.variant;
     s.elo = Math.min(ELO_MAX, Math.max(ELO_MIN, Math.round(Number(s.elo) / 50) * 50 || DEFAULT.elo));
+    s.luck = s.luck === true;
     s.idx960 = Math.min(959, Math.max(0, Math.floor(Number(s.idx960)) || 0));
     return s;
   } catch {
@@ -72,6 +74,11 @@ export function showMenu(): Promise<GameConfig> {
             : null,
           s.mode === 'engine' ? field('Play as', seg<MenuState['color']>([['white', '⚪ White'], ['black', '⚫ Black'], ['random', '🎲']], s.color, (v) => (s.color = v))) : null,
           s.mode === 'engine' ? field('Stockfish strength', h('div', {}, elo, h('div', {}, eloText, eloHint))) : null,
+          field(
+            'DnD mode',
+            h('label', { class: 'check' }, toggle(s.luck, (v) => (s.luck = v)), h('span', {}, '🎲 Luck roll on every move')),
+            'Moves can fail, misclick to a nearby square, or the piece dies of a heart attack (kings are immune). Applies to both sides.',
+          ),
           field('Time control', select([...TIME_PRESETS.map((p) => ({ value: p.id, label: p.label })), { value: 'custom', label: 'Custom…' }], s.timeId, (v) => ((s.timeId = v), render()))),
           s.timeId === 'custom' ? field('Minutes + increment (s)', h('div', { class: 'row' }, base, '+', inc)) : null,
         ),
@@ -96,6 +103,7 @@ export function showMenu(): Promise<GameConfig> {
         humanColor,
         engineElo: s.elo,
         timeControl,
+        luck: s.luck,
       });
     };
     render();

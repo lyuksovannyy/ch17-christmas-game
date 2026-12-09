@@ -70,14 +70,17 @@ export async function runAnalysis(engine: Engine, o: RunOpts): Promise<PlyAnalys
       winBefore,
       winAfter,
       accuracy: moveAccuracy(winBefore - winAfter),
-      classification: classify({
-        winBefore,
-        winAfter,
-        played: rec.engineUci,
-        best,
-        legalMoves: legal,
-        sacrifice: isSacrifice(after, rec),
-      }),
+      classification:
+        rec.luck && rec.luck !== 'success'
+          ? 'luck'
+          : classify({
+              winBefore,
+              winAfter,
+              played: rec.engineUci,
+              best,
+              legalMoves: legal,
+              sacrifice: isSacrifice(after, rec),
+            }),
       best,
       bestSan: bestMove ? makeSan(before, bestMove) : undefined,
     };

@@ -33,6 +33,19 @@ export async function sinkAway(p: PieceView, ctx: FxContext, ms = 380): Promise<
   ctx.pieces.discard(p);
 }
 
+/** Quick slide back to `home` (used for rejected drag drops). */
+export async function returnHome(p: PieceView, home: Vector3, ctx: FxContext, ms = 220): Promise<void> {
+  const start = p.root.position.clone();
+  await ctx.anim.tween(
+    ms,
+    (t) => {
+      p.root.position.set(lerp(start.x, home.x, t), lerp(start.y, 0, t) + arc(t, 0.15), lerp(start.z, home.z, t));
+    },
+    ease.outCubic,
+  );
+  p.root.position.set(home.x, 0, home.z);
+}
+
 export const plainFx: FxSet = {
   id: 'none',
   async play(m, ctx) {

@@ -1,5 +1,7 @@
 import type { Color, Role, Square } from 'chessops/types';
+import { makeSquare } from 'chessops/util';
 import { Clock, type TimeControl } from './clock';
+import { heartAttackPosition, passPosition, type LuckOutcome, type LuckPlan } from './luck';
 import {
   createPosition,
   engineUci,
@@ -27,9 +29,19 @@ export interface GameConfig {
   /** target engine strength in Elo (engine mode) */
   engineElo: number;
   timeControl?: TimeControl;
+  /** DnD mode: every move rolls the luck wheel */
+  luck?: boolean;
 }
 
+/** `move`: a real move. `pass`: the move failed, turn skipped. `heart`: the piece died, turn passes. */
+export type RecordKind = 'move' | 'pass' | 'heart';
+
 export interface MoveRecord extends MoveDescription {
+  kind: RecordKind;
+  /** DnD roll that produced this record */
+  luck?: LuckOutcome;
+  /** the move the player asked for (differs from `move` on a misclick) */
+  intended?: NormalMove;
   move: NormalMove;
   /** engine-format uci (castling e1g1 outside 960) */
   engineUci: string;
@@ -92,11 +104,76 @@ export class GameController {
     return move ? this.apply(move) : undefined;
   }
 
+  /** Legal normalized move for a UI click, without playing it. */
+  resolve(from: Square, to: Square, promotion?: Role): NormalMove | undefined {
+    return this.over ? undefined : resolveMove(this.pos, from, to, promotion);
+  }
+
+  /** Legal normalized move for engine UCI, without playing it. */
+  parseEngine(uci: string): NormalMove | undefined {
+    return this.over ? undefined : parseEngineMove(this.pos, uci);
+  }
+
+  /** Apply a DnD luck plan (see `planLuck`). */
+  applyPlan(plan: LuckPlan): MoveRecord {
+    if (plan.outcome === 'fail') return this.skip(plan.intended);
+    if (plan.outcome === 'heart') return this.heartAttack(plan.intended);
+    const rec = this.apply(plan.move ?? plan.intended);
+    if (this.config.luck) {
+      rec.luck = plan.outcome;
+      rec.intended = plan.intended;
+    }
+    return rec;
+  }
+
   private apply(move: NormalMove): MoveRecord {
     const fenBefore = fenOf(this.pos);
     const eUci = engineUci(this.pos, move, this.chess960);
     const desc = playAndDescribe(this.pos, move);
-    const record: MoveRecord = { ...desc, move, engineUci: eUci, fenBefore, fenAfter: fenOf(this.pos) };
+    return this.finish({ ...desc, kind: 'move', move, engineUci: eUci, fenBefore, fenAfter: fenOf(this.pos) });
+  }
+
+  /** The move failed: nothing moves, the turn passes. */
+  private skip(intended: NormalMove): MoveRecord {
+    const next = passPosition(this.pos);
+    if (!next) throw new Error('pass not allowed here');
+    return this.replace(next, intended, 'pass', [], `--`);
+  }
+
+  /** The moving piece died: it leaves the board, the turn passes. */
+  private heartAttack(intended: NormalMove): MoveRecord {
+    const next = heartAttackPosition(this.pos, intended.from);
+    const piece = this.pos.board.get(intended.from);
+    if (!next || !piece) throw new Error('heart attack not allowed here');
+    const letter = piece.role === 'pawn' ? '' : piece.role === 'knight' ? 'N' : piece.role[0].toUpperCase();
+    return this.replace(next, intended, 'heart', [{ role: piece.role, color: piece.color, square: intended.from }], `💔${letter}${makeSquare(intended.from)}`);
+  }
+
+  private replace(next: Position, intended: NormalMove, kind: RecordKind, captured: MoveRecord['captured'], san: string): MoveRecord {
+    const piece = this.pos.board.get(intended.from)!;
+    const fenBefore = fenOf(this.pos);
+    this.pos = next;
+    return this.finish({
+      kind,
+      luck: kind === 'pass' ? 'fail' : 'heart',
+      intended,
+      move: intended,
+      color: piece.color,
+      role: piece.role,
+      from: intended.from,
+      to: intended.from,
+      captured,
+      moverDestroyed: kind === 'heart',
+      san,
+      uci: '0000',
+      engineUci: '0000',
+      check: false,
+      fenBefore,
+      fenAfter: fenOf(next),
+    });
+  }
+
+  private finish(record: MoveRecord): MoveRecord {
     if (this.clock) {
       const t = this.now();
       if (!this.clock.active) {
@@ -105,7 +182,7 @@ export class GameController {
       } else {
         this.clock.press(t);
       }
-      record.clockMs = this.clock.remaining(desc.color, t);
+      record.clockMs = this.clock.remaining(record.color, t);
     }
     this.records.push(record);
     const reps = this.bumpRepetition();
@@ -137,6 +214,12 @@ export class GameController {
   /** Engine moves as UCI list from the start position. */
   engineMoves(): string[] {
     return this.records.map((r) => r.engineUci);
+  }
+
+  /** Where the engine should search from: start + moves, or the current FEN once luck broke the move chain. */
+  engineStart(): { fen: string; moves: string[] } {
+    if (this.records.every((r) => r.kind === 'move')) return { fen: this.startFen, moves: this.engineMoves() };
+    return { fen: fenOf(this.pos), moves: [] };
   }
 
   private bumpRepetition(): number {

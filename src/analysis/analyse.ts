@@ -9,7 +9,9 @@ export type Classification =
   | 'inaccuracy'
   | 'mistake'
   | 'blunder'
-  | 'forced';
+  | 'forced'
+  /** DnD luck took the decision away (fail, heart attack, misclick) */
+  | 'luck';
 
 export const CLASS_META: Record<Classification, { label: string; symbol: string; color: string }> = {
   brilliant: { label: 'Brilliant', symbol: '!!', color: '#26c2a3' },
@@ -20,6 +22,7 @@ export const CLASS_META: Record<Classification, { label: string; symbol: string;
   mistake: { label: 'Mistake', symbol: '?', color: '#e58f2a' },
   blunder: { label: 'Blunder', symbol: '??', color: '#ca3431' },
   forced: { label: 'Forced', symbol: '□', color: '#888' },
+  luck: { label: 'Luck', symbol: '🎲', color: '#7048e8' },
 };
 
 export const MATE_CP = 10_000;
@@ -105,13 +108,14 @@ export function summarize(plies: PlyAnalysis[]): Recap {
     const counts = Object.fromEntries(Object.keys(CLASS_META).map((k) => [k, 0])) as Record<Classification, number>;
     mine.forEach((p) => counts[p.classification]++);
     // harmonic-ish blend like lichess: mean pulled toward the worst moves
-    const accs = mine.map((p) => p.accuracy);
+    // luck plies were not the player's choice: they don't count toward accuracy
+    const accs = mine.filter((p) => p.classification !== 'luck').map((p) => p.accuracy);
     const mean = accs.length ? accs.reduce((a, b) => a + b, 0) / accs.length : 100;
     const harmonic = accs.length ? accs.length / accs.reduce((a, b) => a + 1 / Math.max(1, b), 0) : 100;
     return { accuracy: Math.round(((mean + harmonic) / 2) * 10) / 10, counts };
   };
   const keyMoments = plies
-    .filter((p) => p.classification === 'brilliant' || p.winBefore - p.winAfter >= 10)
+    .filter((p) => p.classification === 'brilliant' || (p.classification !== 'luck' && p.winBefore - p.winAfter >= 10))
     .sort((a, b) => b.winBefore - b.winAfter - (a.winBefore - a.winAfter))
     .slice(0, 5)
     .sort((a, b) => a.ply - b.ply);

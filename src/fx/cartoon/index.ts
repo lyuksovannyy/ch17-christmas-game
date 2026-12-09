@@ -6,6 +6,7 @@ import { kingFx } from './king';
 import { knightFx } from './knight';
 import { pawnFx } from './pawn';
 import { queenFx } from './queen';
+import { cartoonReject } from './reject';
 import { rookFx } from './rook';
 import { resetAll, settle, type RoleFx } from './shared';
 
@@ -37,6 +38,8 @@ export const cartoonFx: FxSet = {
   },
 
   destroy: blastOff,
+
+  reject: cartoonReject,
 
   reset: resetAll,
 };

@@ -62,6 +62,12 @@ describe('summarize', () => {
     expect(r.white.accuracy).toBeGreaterThan(r.black.accuracy);
     expect(r.keyMoments.map((k) => k.ply)).toEqual([1, 3]);
   });
+  it('luck plies are excluded from accuracy and key moments', () => {
+    const r = summarize([ply(0, 0, 'best'), ply(2, 60, 'luck')]);
+    expect(r.white.accuracy).toBeGreaterThan(99);
+    expect(r.white.counts.luck).toBe(1);
+    expect(r.keyMoments).toEqual([]);
+  });
   it('empty game', () => {
     expect(summarize([]).white.accuracy).toBe(100);
   });

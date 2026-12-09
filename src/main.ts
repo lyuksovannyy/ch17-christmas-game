@@ -8,6 +8,7 @@ import { summarize, winPercent, whiteCp, type PlyAnalysis, type Recap } from './
 import { runAnalysis } from './analysis/runner';
 import { Sfx } from './audio/sfx';
 import { GameController, type GameConfig, type MoveRecord } from './core/game';
+import { planLuck } from './core/luck';
 import { gameToPgn } from './core/pgn';
 import {
   createPosition,
@@ -21,6 +22,7 @@ import {
   uiDests,
   VARIANTS,
   type GameResult,
+  type NormalMove,
   type Position,
 } from './core/rules';
 import { engineAvailable, engineKindFor, getEngine, type Engine } from './engine/engine';
@@ -30,23 +32,47 @@ import type { FxContext, FxSet } from './fx/FxSet';
 import { goreFx } from './fx/gore';
 import { hypeEvents } from './fx/hype';
 import { Particles } from './fx/particles';
-import { plainFx } from './fx/plain';
+import { plainFx, returnHome } from './fx/plain';
 import { animator } from './scene/anim';
-import { BoardView } from './scene/board';
+import { BoardView, type Highlights } from './scene/board';
+import { squareToWorld, worldToSquare } from './scene/coords';
 import { ChristmasScene } from './scene/christmas';
-import { animateMove } from './scene/moveAnimator';
-import { PieceSet } from './scene/pieces';
+import { animateMove, animateRecord } from './scene/moveAnimator';
+import { PieceSet, type PieceView } from './scene/pieces';
 import { Stage } from './scene/stage';
 import { adhdOn, SettingsStore, type FxMode, type Settings } from './settings/store';
 import { h, uiRoot } from './ui/dom';
 import { Hud } from './ui/hud';
 import { HypeOverlay } from './ui/hypeOverlay';
+import { showLuckRoll } from './ui/luckWheel';
 import { showMenu } from './ui/menu';
 import { pickPromotion } from './ui/promotion';
 import { showRecap } from './ui/recap';
 import { openSettings } from './ui/settings';
 
 const FX: Record<FxMode, FxSet> = { none: plainFx, cartoon: cartoonFx, gore: goreFx };
+
+/** Status line + ADHD popup text for an unlucky DnD roll. */
+function luckMessage(rec: MoveRecord): { status: string; hype: string } | undefined {
+  const who = rec.color === 'white' ? 'White' : 'Black';
+  if (rec.luck === 'fail') return { status: `🎲 ${who}'s move failed — turn skipped`, hype: 'FUMBLE!' };
+  if (rec.luck === 'heart') return { status: `💔 ${who}'s ${rec.role} died of a heart attack`, hype: 'HEART ATTACK!!' };
+  if (rec.luck === 'misclick') return { status: `🎯 ${who} misclicked — played ${rec.san}`, hype: 'MISCLICK!' };
+  return undefined;
+}
+
+/** Height a dragged piece floats at, and how far past the edge it may be dragged. */
+const DRAG_LIFT = 0.6;
+const clampBoard = (v: number) => Math.max(-3.9, Math.min(3.9, v));
+
+interface DragState {
+  from: Square;
+  view: PieceView;
+  /** pointer-down screen position, for the drag threshold */
+  x: number;
+  y: number;
+  active: boolean;
+}
 
 type Phase = 'menu' | 'play' | 'over' | 'review' | 'replay';
 
@@ -75,6 +101,9 @@ class App {
   private gen = 0;
   private busy = false;
   private selected: Square | undefined;
+  private drag: DragState | undefined;
+  /** DnD roll source (swappable for tests) */
+  luckRng: () => number = Math.random;
   private analysis: { plies: PlyAnalysis[]; recap: Recap } | undefined;
   private review: Review | undefined;
   private closeRecap: (() => void) | undefined;
@@ -131,21 +160,108 @@ class App {
 
   // ---------------------------------------------------------------- input
 
+  private ndc(e: PointerEvent): Vector2 {
+    const r = this.stage.renderer.domElement.getBoundingClientRect();
+    return new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  /** Click-to-move plus drag-and-drop. Pressing a movable piece disables camera orbit until release. */
   private bindPointer(): void {
     const el = this.stage.renderer.domElement;
     let down: { x: number; y: number } | undefined;
-    el.addEventListener('pointerdown', (e) => {
-      this.sfx.unlock();
-      down = { x: e.clientX, y: e.clientY };
+    const endDrag = () => {
+      this.stage.controls.enabled = true;
+      const d = this.drag;
+      this.drag = undefined;
+      return d;
+    };
+    // capture phase: runs before OrbitControls' own pointerdown so it never starts rotating
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.sfx.unlock();
+        down = { x: e.clientX, y: e.clientY };
+        if (this.busy || e.button !== 0) return;
+        const pos = this.interactivePosition();
+        const sq = this.board.pick(this.ndc(e), this.stage.camera);
+        const view = sq !== undefined ? this.pieces.at(sq) : undefined;
+        if (!pos || sq === undefined || !view || pos.board.get(sq)?.color !== pos.turn || !uiDests(pos).has(sq)) return;
+        this.drag = { from: sq, view, x: e.clientX, y: e.clientY, active: false };
+        this.stage.controls.enabled = false;
+        el.setPointerCapture(e.pointerId);
+      },
+      { capture: true },
+    );
+    el.addEventListener('pointermove', (e) => {
+      const d = this.drag;
+      if (!d) return;
+      if (!d.active) {
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return;
+        d.active = true;
+        this.selected = d.from;
+        this.sfx.play('tick');
+      }
+      const pt = this.board.pointAt(this.ndc(e), this.stage.camera);
+      if (!pt) return;
+      d.view.root.position.set(clampBoard(pt.x), DRAG_LIFT, clampBoard(pt.z));
+      const sq = worldToSquare(pt.x, pt.z);
+      const pos = this.interactivePosition();
+      const legal = sq !== undefined && !!pos && (uiDests(pos).get(d.from) ?? []).includes(sq);
+      this.refreshHighlights(sq !== undefined && sq !== d.from ? { square: sq, legal } : undefined);
     });
     el.addEventListener('pointerup', (e) => {
+      const d = endDrag();
+      if (d?.active) {
+        down = undefined;
+        void this.drop(d, this.board.pick(this.ndc(e), this.stage.camera));
+        return;
+      }
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
       down = undefined;
-      const r = el.getBoundingClientRect();
-      const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      const sq = this.board.pick(ndc, this.stage.camera);
+      const sq = this.board.pick(this.ndc(e), this.stage.camera);
       if (sq !== undefined) void this.onSquare(sq);
     });
+    el.addEventListener('pointercancel', () => {
+      const d = endDrag();
+      if (d?.active) void this.rejectDrop(d);
+    });
+  }
+
+  /** A dragged piece was released over `sq`. */
+  private async drop(d: DragState, sq: Square | undefined): Promise<void> {
+    const pos = this.interactivePosition();
+    const dropAt = d.view.root.position.clone();
+    const legal = !!pos && sq !== undefined && (uiDests(pos).get(d.from) ?? []).includes(sq);
+    if (pos && legal) {
+      this.selected = undefined;
+      if (await this.commit(pos, d.from, sq, dropAt)) return;
+      return this.rejectDrop(d);
+    }
+    if (sq === d.from) {
+      // dropped back home: keep it selected so click-to-move still works
+      this.busy = true;
+      await returnHome(d.view, squareToWorld(d.from), this.ctx, 120);
+      this.pieces.place(d.view, d.from);
+      this.busy = false;
+      return this.refreshHighlights();
+    }
+    this.selected = undefined;
+    return this.rejectDrop(d);
+  }
+
+  /** Illegal drop: the effect set animates the way home (cartoon: plops down, then scurries back). */
+  private async rejectDrop(d: DragState): Promise<void> {
+    this.busy = true;
+    this.refreshHighlights();
+    const p = d.view.root.position;
+    const at = new Vector3(clampBoard(p.x), 0, clampBoard(p.z));
+    const home = squareToWorld(d.from);
+    const fx = this.fx;
+    if (fx.reject) await fx.reject(d.view, at, home, this.ctx);
+    else await returnHome(d.view, home, this.ctx);
+    if (this.pieces.at(d.from) === d.view) this.pieces.place(d.view, d.from);
+    this.busy = false;
+    this.refreshHighlights();
   }
 
   private bindKeys(): void {
@@ -177,13 +293,7 @@ class App {
     if (this.selected !== undefined && dests.get(this.selected)?.includes(sq)) {
       const from = this.selected;
       this.selected = undefined;
-      let promo;
-      if (needsPromotion(pos, from, sq)) {
-        promo = await pickPromotion(pos.turn, promotionRoles(pos));
-        if (!promo) return this.refreshHighlights();
-      }
-      if (this.phase === 'play') await this.humanMove(from, sq, promo);
-      else await this.exploreMove(pos, from, sq, promo);
+      if (!(await this.commit(pos, from, sq))) this.refreshHighlights();
       return;
     }
     const p = pos.board.get(sq);
@@ -192,7 +302,18 @@ class App {
     this.refreshHighlights();
   }
 
-  private refreshHighlights(): void {
+  /** Play a legal UI move (asks for the promotion piece). False if cancelled / rejected. */
+  private async commit(pos: Position, from: Square, to: Square, dropAt?: Vector3): Promise<boolean> {
+    let promo;
+    if (needsPromotion(pos, from, to)) {
+      promo = await pickPromotion(pos.turn, promotionRoles(pos));
+      if (!promo) return false;
+    }
+    if (this.phase === 'play') return this.humanMove(from, to, promo, dropAt);
+    return this.exploreMove(pos, from, to, promo, dropAt);
+  }
+
+  private refreshHighlights(hover?: Highlights['hover']): void {
     const pos = this.phase === 'review' ? (this.review?.variation ?? this.reviewPosition()) : this.game?.position;
     if (!pos) return this.board.setHighlights({});
     const last = this.phase === 'review' ? this.reviewLast() : this.game?.records.at(-1);
@@ -203,6 +324,7 @@ class App {
       captureDests: dests.filter((d) => pos.board.get(d)?.color === opposite(pos.turn)),
       lastMove: last ? [last.from, last.to] : undefined,
       check: pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined,
+      hover,
     });
   }
 
@@ -238,7 +360,7 @@ class App {
     this.hud.setMoves([]);
     this.hud.setEval(undefined);
     const variant = VARIANTS.find((v) => v.id === cfg.variant)!.label;
-    this.hud.setStatus(`${variant}${cfg.variant === 'chess960' ? ` #${cfg.chess960Index}` : ''} — ${this.turnText()}`);
+    this.hud.setStatus(`${cfg.luck ? '🎲 DnD · ' : ''}${variant}${cfg.variant === 'chess960' ? ` #${cfg.chess960Index}` : ''} — ${this.turnText()}`);
     this.updateClocks();
     void this.stage.view(cfg.mode === 'engine' ? cfg.humanColor : 'white');
     this.sfx.play('jingle');
@@ -279,18 +401,41 @@ class App {
     return `${g.turn === 'white' ? 'White' : 'Black'} to move`;
   }
 
-  private async humanMove(from: Square, to: Square, promo?: Parameters<GameController['tryMove']>[2]): Promise<void> {
-    const rec = this.game?.tryMove(from, to, promo);
-    if (!rec) return this.refreshHighlights();
-    await this.playRecord(rec);
+  private async humanMove(from: Square, to: Square, promo?: Parameters<GameController['tryMove']>[2], dropAt?: Vector3): Promise<boolean> {
+    const g = this.game;
+    const move = g?.resolve(from, to, promo);
+    if (!g || !move) return false;
+    const gen = this.gen;
+    const rec = await this.decide(move, g.config.mode === 'engine' ? 'You' : g.turn === 'white' ? 'White' : 'Black');
+    if (rec && gen === this.gen) await this.playRecord(rec, dropAt);
+    return true;
   }
 
-  private async playRecord(rec: MoveRecord): Promise<void> {
+  /** DnD mode: roll the luck wheel (or ADHD slots) for `move`, then apply the outcome. Clock is held during the spin. */
+  private async decide(move: NormalMove, who: string): Promise<MoveRecord | undefined> {
+    const g = this.game!;
+    if (!g.config.luck) return g.applyPlan({ outcome: 'success', intended: move });
+    const gen = this.gen;
+    const plan = planLuck(g.position, move, this.luckRng);
+    this.busy = true;
+    const clock = g.clock;
+    const running = clock?.active;
+    if (running) clock.pause(performance.now());
+    try {
+      await showLuckRoll(plan.outcome, { who, slots: this.settings.get().adhd, speed: animator.speed, sfx: this.sfx });
+    } finally {
+      if (running && gen === this.gen && !g.over) clock.start(running, performance.now());
+    }
+    if (gen !== this.gen || g.over) return undefined;
+    return g.applyPlan(plan);
+  }
+
+  private async playRecord(rec: MoveRecord, dropAt?: Vector3): Promise<void> {
     const game = this.game!;
     const gen = this.gen;
     this.busy = true;
     this.board.setHighlights({ lastMove: [rec.from, rec.to] });
-    await animateMove(rec, this.fx, this.ctx, game.position.board);
+    await animateRecord(rec, this.fx, this.ctx, game.position.board, dropAt);
     if (gen !== this.gen) return;
     this.busy = false;
     this.afterMove(rec);
@@ -303,8 +448,10 @@ class App {
     this.hud.setCaptured(g.records);
     if (rec.check) this.sfx.play('check');
     const s = this.settings.get();
+    const luckNote = luckMessage(rec);
     if (s.adhd) {
-      const ev = hypeEvents(g.records, g.position, g.over);
+      const ev = rec.kind === 'move' ? hypeEvents(g.records, g.position, g.over) : [];
+      if (luckNote) ev.unshift({ text: luckNote.hype, level: rec.kind === 'heart' ? 3 : 2 });
       this.hype.tick(ev.length > 0);
       if (ev.length) {
         const lvl = Math.max(...ev.map((e) => e.level));
@@ -321,7 +468,7 @@ class App {
       }
     }
     if (g.over) return void this.endGame(g.result!);
-    this.hud.setStatus(this.turnText());
+    this.hud.setStatus(luckNote ? `${luckNote.status} · ${this.turnText()}` : this.turnText());
     if (this.settings.get().showEvalBar) void this.updateEvalBar();
     if (g.config.mode === 'local' && this.settings.get().autoFlip) void this.stage.view(g.turn);
     void this.maybeEngineTurn();
@@ -348,17 +495,19 @@ class App {
     this.hud.setStatus('Stockfish is thinking…');
     const left = g.clock?.remaining(g.turn, performance.now());
     const t0 = performance.now();
-    const uci = await e.bestMove(g.startFen, g.engineMoves(), g.config.engineElo, left ? left / 25 : undefined);
+    const start = g.engineStart();
+    const uci = await e.bestMove(start.fen, start.moves, g.config.engineElo, left ? left / 25 : undefined);
     // tiny human-like pause so instant replies don't feel robotic
     const minThink = 350 - (performance.now() - t0);
     if (minThink > 0) await new Promise((r) => setTimeout(r, minThink));
     if (gen !== this.gen || g.over) return;
-    const rec = uci ? g.tryEngineMove(uci) : undefined;
-    if (!rec) {
+    const move = uci ? g.parseEngine(uci) : undefined;
+    if (!move) {
       this.hud.setStatus(`Engine returned an unusable move (${uci ?? 'none'})`);
       return;
     }
-    await this.playRecord(rec);
+    const rec = await this.decide(move, 'Stockfish');
+    if (rec && gen === this.gen) await this.playRecord(rec);
   }
 
   private resign(): void {
@@ -512,7 +661,7 @@ class App {
       r.ply = target;
       this.busy = true;
       this.board.setArrows([]);
-      await animateMove(g.records[target], this.fx, this.ctx, createPosition(g.config.variant, { fen: g.records[target].fenAfter }).board);
+      await animateRecord(g.records[target], this.fx, this.ctx, createPosition(g.config.variant, { fen: g.records[target].fenAfter }).board);
       this.busy = false;
       if (this.review !== r) return;
     } else {
@@ -588,20 +737,21 @@ class App {
     render(acc);
   }
 
-  private async exploreMove(pos: Position, from: Square, to: Square, promo?: Parameters<typeof resolveMove>[3]): Promise<void> {
+  private async exploreMove(pos: Position, from: Square, to: Square, promo?: Parameters<typeof resolveMove>[3], dropAt?: Vector3): Promise<boolean> {
     const r = this.review;
     const move = resolveMove(pos, from, to, promo);
-    if (!r || !move) return this.refreshHighlights();
+    if (!r || !move) return false;
     const desc = playAndDescribe(pos, move);
     r.variation = pos;
     this.busy = true;
     this.board.setArrows([]);
-    await animateMove(desc, this.fx, this.ctx, pos.board);
+    await animateMove(desc, this.fx, this.ctx, pos.board, dropAt);
     this.busy = false;
-    if (this.review !== r) return;
+    if (this.review !== r) return true;
     this.board.setHighlights({ lastMove: [desc.from, desc.to], check: pos.isCheck() ? pos.board.kingOf(pos.turn) : undefined });
     this.hud.setStatus(`Variation: ${desc.san} — ⏮/◀/▶ return to the game line`);
     void this.liveLines(pos);
+    return true;
   }
 
   private async replay(): Promise<void> {
@@ -625,7 +775,7 @@ class App {
       const rec = g.records[i];
       this.board.setHighlights({ lastMove: [rec.from, rec.to] });
       this.hud.setMoves(g.records, { current: i });
-      await animateMove(rec, this.fx, this.ctx, createPosition(g.config.variant, { fen: rec.fenAfter }).board);
+      await animateRecord(rec, this.fx, this.ctx, createPosition(g.config.variant, { fen: rec.fenAfter }).board);
       if (rec.check) this.sfx.play('check');
       if (gen !== this.gen) return;
     }

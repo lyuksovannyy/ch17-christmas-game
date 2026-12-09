@@ -44,4 +44,9 @@ export interface FxSet {
   play(m: MoveAnim, ctx: FxContext): Promise<void>;
   destroy(piece: PieceView, cause: Vector3, ctx: FxContext): Promise<void>;
   reset(ctx: FxContext): void;
+  /**
+   * Optional: a dragged piece was dropped on an illegal square at `at` (y = 0, may be off-centre).
+   * Must end with the piece resting at `home`. Without it, the piece slides straight back.
+   */
+  reject?(piece: PieceView, at: Vector3, home: Vector3, ctx: FxContext): Promise<void>;
 }

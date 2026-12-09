@@ -1,6 +1,15 @@
 import { ChildNode, defaultGame, makeOutcome, makePgn, makeVariant, type PgnNodeData } from 'chessops/pgn';
-import type { GameController } from './game';
+import { makeSquare, makeUci } from 'chessops/util';
+import type { GameController, MoveRecord } from './game';
 import { createPosition } from './rules';
+
+function luckComment(r: MoveRecord): string | undefined {
+  if (!r.luck || r.luck === 'success') return undefined;
+  const sq = makeSquare(r.from);
+  if (r.luck === 'fail') return `DnD: move from ${sq} failed`;
+  if (r.luck === 'heart') return `DnD: ${r.role} on ${sq} died of a heart attack`;
+  return `DnD: misclick, intended ${r.intended ? makeUci(r.intended) : '?'}`;
+}
 
 export function gameToPgn(game: GameController, date = new Date()): string {
   const g = defaultGame<PgnNodeData>();
@@ -16,6 +25,7 @@ export function gameToPgn(game: GameController, date = new Date()): string {
   const variant =
     config.variant === 'chess960' ? 'Chess960' : makeVariant(createPosition(config.variant).rules);
   if (variant) g.headers.set('Variant', variant);
+  if (config.luck) g.headers.set('Annotator', 'Christmas Chess DnD mode (luck rolls; FEN may diverge)');
   if (config.variant !== 'standard') {
     g.headers.set('FEN', game.startFen);
     g.headers.set('SetUp', '1');
@@ -25,7 +35,9 @@ export function gameToPgn(game: GameController, date = new Date()): string {
   }
   let node = g.moves;
   for (const r of game.records) {
-    const child = new ChildNode<PgnNodeData>({ san: r.san });
+    // PGN has no luck: failed moves and heart attacks become null moves with a comment
+    const note = luckComment(r);
+    const child = new ChildNode<PgnNodeData>({ san: r.kind === 'move' ? r.san : '--', comments: note ? [note] : undefined });
     node.children.push(child);
     node = child;
   }
