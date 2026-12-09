@@ -15,15 +15,17 @@ if not exist node_modules (
   if errorlevel 1 exit /b 1
 )
 
-if /i "%MODE%"=="dev" (
-  call npm run dev -- --port %PORT% --open
-  exit /b %errorlevel%
-)
-if /i "%MODE%"=="play" (
-  call npm run build
-  if errorlevel 1 exit /b 1
-  call npm run preview -- --port %PORT% --open
-  exit /b %errorlevel%
-)
+if /i "%MODE%"=="dev" goto :dev
+if /i "%MODE%"=="play" goto :play
 echo Usage: run.cmd [play^|dev]
 exit /b 2
+
+:dev
+call npm run dev -- --port %PORT% --open
+exit /b %errorlevel%
+
+:play
+call npm run build
+if errorlevel 1 exit /b 1
+call npm run preview -- --port %PORT% --open
+exit /b %errorlevel%

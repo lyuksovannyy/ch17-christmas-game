@@ -1,8 +1,9 @@
 // Copies GPL-3 engine builds from node_modules into public/engine (served as static files).
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'public', 'engine');
 const copies = [
   ['node_modules/stockfish/bin/stockfish-19-lite-single.js', 'stockfish/stockfish-19-lite-single.js'],
